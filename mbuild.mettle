@@ -1,0 +1,25 @@
+// mbuild.mettle: the project file for Press. `mbuild help` lists its commands.
+//
+// Layout: src/press.mettle is the facade; modules sit in src/<area>/.
+// Tests: tests/<name>_test.mettle, run with `mbuild test` and `mbuild test -r`.
+import "mbuild/api";
+
+fn project() {
+  mb_package("press", "0.1.0");
+  mb_meta("description", "fast compression in pure Mettle: DEFLATE, zlib, gzip, Zstandard, LZ4, CRC32, Adler-32, xxHash");
+  mb_meta("license", "Apache-2.0");
+  mb_meta("repository", "https://github.com/Lex-Dellimere/Press");
+  mb_import_root("src");
+  mb_bin("bench", "bench/bench.mettle");
+}
+
+fn deps() {
+}
+
+// bench: build the benchmark in release and run it (`mbuild bench [FILE...]`).
+fn cmd_bench(a: MbArgs*) -> int32 {
+  if (mb_mbuild("build -r") != 0) { return 1; }
+  var c: MbCmd* = mb_cmd(mb_out("bench", mb_os(), "release"));
+  for i in 0..mb_nargs(a) { mb_cmd_arg(c, mb_arg(a, i)); }
+  return mb_cmd_run(c);
+}

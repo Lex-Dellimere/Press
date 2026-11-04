@@ -1,0 +1,93 @@
+// Fuzzing the DEFLATE, zlib and gzip decoders: damaged and random input must
+// give an error code or some output, never a crash or a read out of bounds.
+// Run in release too (`mbuild test -r`), where array checks are off.
+import "press/press";
+import "press/deflate/inflate";
+import "press/deflate/deflate";
+import "press/deflate/wrap";
+import "press/deflate/stream";
+import "tutil";
+import "std/mem";
+import "std/io";
+
+fn try_all(p: uint8*, n: int64) {
+  var o: PressBuf;
+  press_buf_limit(&o, 4000000);
+  press_deflate_decompress(p, n, &o);
+  press_buf_clear(&o);
+  press_zlib_decompress(p, n, &o);
+  press_buf_clear(&o);
+  press_gzip_decompress(p, n, &o);
+  press_buf_clear(&o);
+  // The streaming decoder, in a few pieces.
+  var d: PressDeflateDec;
+  press_deflate_dec_init(&d, PRESS_FMT_RAW);
+  var i: int64 = 0;
+  while (i < n) {
+    var k: int64 = (int64)(t_rand() % 300) + 1;
+    if (k > n - i) { k = n - i; }
+    if (press_deflate_dec_feed(&d, p + i, k, &o) != 0) { break; }
+    i = i + k;
+  }
+  press_deflate_dec_finish(&d);
+  press_deflate_dec_free(&d);
+  press_buf_free(&o);
+}
+
+fn main() -> int32 {
+  t_seed(99);
+  var src: PressBuf;
+  t_text(&src, 20000);
+  for i in 0..3000 { press_buf_push(&src, (uint8)(t_rand() & 255)); }
+  t_text(&src, 5000);
+  // Valid streams at several levels, in all three formats.
+  var seeds: PressBuf[12];
+  var ns: int64 = 0;
+  var lvs: int32[4] = [0, 1, 6, 9];
+  for li in 0..4 {
+    press_deflate_compress(src.data, src.len, lvs[li], &seeds[ns]); ns = ns + 1;
+    press_zlib_compress(src.data, 3000, lvs[li], &seeds[ns]); ns = ns + 1;
+    press_gzip_compress(src.data + 100, 9000, lvs[li], &seeds[ns]); ns = ns + 1;
+  }
+  var work: uint8* = (uint8*)malloc(200000);
+  var runs: int64 = 0;
+  for round in 0..12000 {
+    var s: PressBuf* = &seeds[(int64)(t_rand() % (uint64)ns)];
+    var n: int64 = s->len;
+    memcpy(work, s->data, n);
+    var kind: uint64 = t_rand() % 4;
+    if (kind == 0) {
+      // Flip a few bits.
+      var flips: int64 = (int64)(t_rand() % 6) + 1;
+      for f in 0..flips {
+        var at: int64 = (int64)(t_rand() % (uint64)n);
+        work[at] = work[at] ^ (uint8)(1 << (int32)(t_rand() % 8));
+      }
+    } else if (kind == 1) {
+      // Random bytes over a stretch.
+      var at2: int64 = (int64)(t_rand() % (uint64)n);
+      var len: int64 = (int64)(t_rand() % 40) + 1;
+      for k in 0..len { if (at2 + k < n) { work[at2 + k] = (uint8)(t_rand() & 255); } }
+    } else if (kind == 2) {
+      // Cut short.
+      n = (int64)(t_rand() % (uint64)n);
+    } else {
+      // Pure noise.
+      n = (int64)(t_rand() % 3000);
+      for k in 0..n { work[k] = (uint8)(t_rand() & 255); }
+    }
+    try_all(work, n);
+    runs = runs + 1;
+  }
+  // Noise that starts like a real header and block.
+  for round in 0..6000 {
+    var n2: int64 = (int64)(t_rand() % 500) + 3;
+    for k in 0..n2 { work[k] = (uint8)(t_rand() & 255); }
+    work[0] = (uint8)(4 | (t_rand() & 1));    // a dynamic block header
+    try_all(work, n2);
+    runs = runs + 1;
+  }
+  t_ok("fuzz ran", runs == 18000);
+  free(work);
+  return t_done("deflate fuzz");
+}

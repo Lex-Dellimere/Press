@@ -1,0 +1,254 @@
+// LZ4 decoders must survive corrupt, cut and random input: they return an
+// error or valid output and never read or write out of bounds.
+
+import "press/press";
+import "press/lz4/lz4";
+import "tutil";
+import "lz4util";
+import "std/mem";
+import "std/io";
+
+const FZ_LIMIT: int64 = 4194304;
+const FZ_ITERS: int32 = 4000;
+
+var g_corp: PressBuf[24];
+var g_corp_n: int32 = 0;
+
+fn add_corpus(p: uint8*, n: int64) {
+  g_corp[g_corp_n].data = (uint8*)0;
+  press_buf_append(&g_corp[g_corp_n], p, n);
+  g_corp_n = g_corp_n + 1;
+}
+
+fn build_corpus() {
+  var kinds: int32[6] = [2, 4, 3, 1, 0, 5];
+  var sizes: int64[6] = [0, 1, 300, 5000, 70000, 140000];
+  for i in 0..6 {
+    var p: uint8* = tl_gen(kinds[i], sizes[i], (uint64)(i + 1));
+    var f: PressBuf;
+    var lv: int32 = 1;
+    if (i % 2 == 1) { lv = 6; }
+    press_lz4_compress(p, sizes[i], lv, &f);
+    add_corpus(f.data, f.len);
+    press_buf_free(&f);
+    // Same data with every optional frame feature.
+    var g: PressBuf;
+    tl_build_frame(p, sizes[i], lv, 4, 1 | 2 | 4 | 8, &g);
+    add_corpus(g.data, g.len);
+    press_buf_free(&g);
+    var h: PressBuf;
+    tl_build_frame(p, sizes[i], lv, 4, 0, &h);
+    add_corpus(h.data, h.len);
+    press_buf_free(&h);
+    free(p);
+  }
+  // A streaming-encoder frame, and a legacy frame.
+  var q: uint8* = tl_gen(4, 20000, 99);
+  var e: PressLz4Enc;
+  var s: PressBuf;
+  press_lz4_enc_init(&e, 3);
+  press_lz4_enc_feed(&e, q, 20000, &s);
+  press_lz4_enc_finish(&e, &s);
+  press_lz4_enc_free(&e);
+  add_corpus(s.data, s.len);
+  var leg: PressBuf;
+  var blk: PressBuf;
+  press_buf_put32(&leg, 0x184C2102);
+  press_lz4_block_compress(q, 20000, 1, &blk);
+  press_buf_put32(&leg, (uint32)blk.len);
+  press_buf_append(&leg, blk.data, blk.len);
+  add_corpus(leg.data, leg.len);
+  press_buf_free(&s);
+  press_buf_free(&leg);
+  press_buf_free(&blk);
+  free(q);
+}
+
+// Returns a mutated copy of the first n bytes of src in a new buffer.
+fn mutate(src: uint8*, n: int64, out: PressBuf*) {
+  press_buf_append(out, src, n);
+  var kind: uint64 = t_rand() % 8;
+  var cnt: int64 = 1 + (int64)(t_rand() % 4);
+  if (n == 0) { return; }
+  if (kind <= 2) {
+    // flip a few bytes, half of them near the start (the header)
+    for k in 0..cnt {
+      var pos: int64 = (int64)(t_rand() % (uint64)n);
+      if ((t_rand() & 1) == 0 && n > 24) { pos = (int64)(t_rand() % 24); }
+      out->data[pos] = (uint8)(t_rand() >> 33);
+    }
+  } else if (kind == 3) {
+    out->len = (int64)(t_rand() % (uint64)n);               // cut
+  } else if (kind == 4) {
+    var a: int64 = (int64)(t_rand() % (uint64)n);            // delete a range
+    var b: int64 = a + (int64)(t_rand() % 40);
+    if (b > n) { b = n; }
+    memmove(out->data + a, out->data + b, n - b);
+    out->len = n - (b - a);
+  } else if (kind == 5) {
+    var a2: int64 = (int64)(t_rand() % (uint64)n);           // overwrite with 0xFF or 0
+    var v: uint8 = 255;
+    if ((t_rand() & 1) == 0) { v = 0; }
+    var b2: int64 = a2 + 1 + (int64)(t_rand() % 20);
+    if (b2 > n) { b2 = n; }
+    memset(out->data + a2, v, b2 - a2);
+  } else if (kind == 6) {
+    var a3: int64 = (int64)(t_rand() % (uint64)n);           // insert random bytes
+    for k in 0..cnt {
+      press_buf_push(out, (uint8)(t_rand() >> 40));
+    }
+    memmove(out->data + a3 + cnt, out->data + a3, n - a3);
+    for k in 0..cnt { out->data[a3 + k] = (uint8)(t_rand() >> 36); }
+  } else {
+    var a4: int64 = (int64)(t_rand() % (uint64)n);           // one bit flip
+    out->data[a4] = out->data[a4] ^ (uint8)(1 << (uint64)(t_rand() % 8));
+  }
+}
+
+fn dec_split(p: uint8*, n: int64, out: PressBuf*) -> int32 {
+  var d: PressLz4Dec;
+  var rc: int32 = press_lz4_dec_init(&d);
+  var pos: int64 = 0;
+  while (rc == PRESS_OK && pos < n) {
+    var k: int64 = 1 + (int64)(t_rand() % 200);
+    if (k > n - pos) { k = n - pos; }
+    rc = press_lz4_dec_feed(&d, p + pos, k, out);
+    pos = pos + k;
+  }
+  if (rc == PRESS_OK) { rc = press_lz4_dec_finish(&d); }
+  press_lz4_dec_free(&d);
+  return rc;
+}
+
+fn check_input(p: uint8*, n: int64) {
+  var a: PressBuf;
+  var b: PressBuf;
+  press_buf_limit(&a, FZ_LIMIT);
+  press_buf_limit(&b, FZ_LIMIT);
+  var rc1: int32 = press_lz4_decompress(p, n, &a);
+  var rc2: int32 = dec_split(p, n, &b);
+  t_ok("one-shot rc is a status", rc1 <= 0 && rc1 >= -8);
+  t_ok("stream rc is a status", rc2 <= 0 && rc2 >= -8);
+  t_ok("limit held", a.len <= FZ_LIMIT && b.len <= FZ_LIMIT);
+  t_ok("one-shot and stream agree on success", (rc1 == 0) == (rc2 == 0));
+  if (rc1 == 0 && rc2 == 0) { t_ok("one-shot and stream give the same bytes", a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, a.len) == 0)); }
+  press_buf_free(&a);
+  press_buf_free(&b);
+  // The same bytes as a raw block.
+  var c: PressBuf;
+  press_buf_limit(&c, FZ_LIMIT);
+  var rc3: int32 = press_lz4_block_decompress(p, n, &c, FZ_LIMIT);
+  t_ok("block rc is a status", rc3 <= 0 && rc3 >= -8);
+  t_ok("block limit held", c.len <= FZ_LIMIT);
+  press_buf_free(&c);
+}
+
+// Decodes with the input and the output both ending at an inaccessible
+// page. The output buffer cannot grow, so the decoder must stop at its limit.
+fn guarded_decode(p: uint8*, n: int64, cap0: int64, mode: int32) {
+  var cap: int64 = cap0;
+  if (cap < 1) { cap = 1; }     // a limit of 0 would mean "no limit"
+  var inp: uint8* = tl_guard(n);
+  if (n > 0) { memcpy(inp, p, n); }
+  var outp: uint8* = tl_guard(cap);
+  var b: PressBuf;
+  b.data = outp;
+  b.len = 0;
+  b.cap = cap;
+  b.limit = cap;
+  var rc: int32 = 0;
+  if (mode == 0) {
+    rc = press_lz4_decompress(inp, n, &b);
+  } else if (mode == 1) {
+    rc = press_lz4_block_decompress(inp, n, &b, cap);
+  } else {
+    // Stream: every piece sits in its own guarded buffer.
+    var d: PressLz4Dec;
+    press_lz4_dec_init(&d);
+    var pos: int64 = 0;
+    while (rc == PRESS_OK && pos < n) {
+      var k: int64 = 1 + (int64)(t_rand() % 300);
+      if (k > n - pos) { k = n - pos; }
+      var piece: uint8* = tl_guard(k);
+      memcpy(piece, p + pos, k);
+      rc = press_lz4_dec_feed(&d, piece, k, &b);
+      tl_unguard(piece, k);
+      pos = pos + k;
+    }
+    if (rc == PRESS_OK) { rc = press_lz4_dec_finish(&d); }
+    press_lz4_dec_free(&d);
+  }
+  t_ok("guarded status", rc <= 0 && rc >= -8);
+  t_ok("guarded len", b.len <= cap);
+  tl_unguard(inp, n);
+  tl_unguard(outp, cap);
+}
+
+fn guarded_all(p: uint8*, n: int64) {
+  var r: PressBuf;
+  press_buf_limit(&r, FZ_LIMIT);
+  var rc: int32 = press_lz4_decompress(p, n, &r);
+  var caps: int64[3] = [(int64)(t_rand() % 3000), 0, 0];
+  if (rc == 0) { caps[1] = r.len; caps[2] = r.len - 1; if (caps[2] < 0) { caps[2] = 0; } }
+  press_buf_free(&r);
+  for ci in 0..3 {
+    for mode in 0..3 { guarded_decode(p, n, caps[ci], mode); }
+  }
+}
+
+fn fuzz_frames() {
+  for it in 0..FZ_ITERS {
+    var ci: int32 = (int32)(t_rand() % (uint64)g_corp_n);
+    var m: PressBuf;
+    mutate(g_corp[ci].data, g_corp[ci].len, &m);
+    check_input(m.data, m.len);
+    guarded_all(m.data, m.len);
+    press_buf_free(&m);
+  }
+}
+
+fn fuzz_blocks() {
+  // Mutated raw blocks, decoded as blocks with a tight max_out.
+  var p: uint8* = tl_gen(4, 60000, 8);
+  var blk: PressBuf[2];
+  press_lz4_block_compress(p, 60000, 1, &blk[0]);
+  press_lz4_block_compress(p, 60000, 9, &blk[1]);
+  for it in 0..FZ_ITERS {
+    var which: int32 = (int32)(t_rand() & 1);
+    var m: PressBuf;
+    mutate(blk[which].data, blk[which].len, &m);
+    var out: PressBuf;
+    var mx: int64 = (int64)(t_rand() % 100000);
+    var rc: int32 = press_lz4_block_decompress(m.data, m.len, &out, mx);
+    t_ok("block status", rc <= 0 && rc >= -8);
+    t_ok("block max_out held", out.len <= mx);
+    press_buf_free(&out);
+    press_buf_free(&m);
+  }
+  press_buf_free(&blk[0]);
+  press_buf_free(&blk[1]);
+  free(p);
+}
+
+fn fuzz_random() {
+  for it in 0..FZ_ITERS {
+    var n: int64 = (int64)(t_rand() % 400);
+    var p: uint8* = (uint8*)malloc(n + 16);
+    for i in 0..n { p[i] = (uint8)(t_rand() >> 35); }
+    if ((it & 1) == 0 && n >= 4) { press_wr32(p, 0x184D2204); }
+    if ((it & 3) == 0 && n >= 7) { p[4] = 0x60; p[5] = 0x70; p[6] = (uint8)((press_xxh32(p + 4, 2, 0) >> 8) & 255); }
+    check_input(p, n);
+    guarded_all(p, n);
+    free(p);
+  }
+}
+
+fn main() -> int32 {
+  t_seed(20240607);
+  build_corpus();
+  fuzz_frames();
+  fuzz_blocks();
+  fuzz_random();
+  for i in 0..g_corp_n { press_buf_free(&g_corp[i]); }
+  return t_done("lz4 fuzz");
+}

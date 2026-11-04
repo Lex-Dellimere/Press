@@ -1,0 +1,490 @@
+// LZ4: round trips, streaming, frame features and error cases.
+
+import "press/press";
+import "press/lz4/lz4";
+import "tutil";
+import "lz4util";
+import "std/mem";
+import "std/io";
+
+// Compress with the streaming encoder. mode 0: one feed, 1: byte by byte,
+// 2: random split points.
+fn stream_enc(p: uint8*, n: int64, level: int32, mode: int32, out: PressBuf*) -> int32 {
+  var e: PressLz4Enc;
+  var rc: int32 = press_lz4_enc_init(&e, level);
+  var pos: int64 = 0;
+  while (rc == PRESS_OK && pos < n) {
+    var k: int64 = n - pos;
+    if (mode == 1) { k = 1; }
+    if (mode == 2) { k = 1 + (int64)(t_rand() % 5000); if (k > n - pos) { k = n - pos; } }
+    rc = press_lz4_enc_feed(&e, p + pos, k, out);
+    pos = pos + k;
+  }
+  if (rc == PRESS_OK) { rc = press_lz4_enc_finish(&e, out); }
+  press_lz4_enc_free(&e);
+  return rc;
+}
+
+fn stream_dec(p: uint8*, n: int64, mode: int32, out: PressBuf*) -> int32 {
+  var d: PressLz4Dec;
+  var rc: int32 = press_lz4_dec_init(&d);
+  var pos: int64 = 0;
+  while (rc == PRESS_OK && pos < n) {
+    var k: int64 = n - pos;
+    if (mode == 1) { k = 1; }
+    if (mode == 2) { k = 1 + (int64)(t_rand() % 3000); if (k > n - pos) { k = n - pos; } }
+    rc = press_lz4_dec_feed(&d, p + pos, k, out);
+    pos = pos + k;
+  }
+  if (rc == PRESS_OK) { rc = press_lz4_dec_finish(&d); }
+  press_lz4_dec_free(&d);
+  return rc;
+}
+
+fn check_block(name: string, p: uint8*, n: int64, level: int32) {
+  var c: PressBuf;
+  var r: PressBuf;
+  t_eq("{name} block compress", press_lz4_block_compress(p, n, level, &c), 0);
+  t_ok("{name} block bound", c.len <= press_lz4_block_bound(n));
+  t_eq("{name} block decompress", press_lz4_block_decompress(c.data, c.len, &r, n), 0);
+  t_ok("{name} block same", tl_same(&r, p, n));
+  if (n > 0) {
+    var r2: PressBuf;
+    t_eq("{name} block max_out-1", press_lz4_block_decompress(c.data, c.len, &r2, n - 1), PRESS_E_LIMIT);
+    press_buf_free(&r2);
+  }
+  press_buf_free(&c);
+  press_buf_free(&r);
+}
+
+fn check_frame(name: string, p: uint8*, n: int64, level: int32) {
+  var c: PressBuf;
+  var r: PressBuf;
+  t_eq("{name} compress", press_lz4_compress(p, n, level, &c), 0);
+  t_eq("{name} decompress", press_lz4_decompress(c.data, c.len, &r), 0);
+  t_ok("{name} same", tl_same(&r, p, n));
+  press_buf_free(&c);
+  press_buf_free(&r);
+}
+
+fn check_stream(name: string, p: uint8*, n: int64, level: int32) {
+  var a: PressBuf;
+  var b: PressBuf;
+  var c: PressBuf;
+  t_eq("{name} enc whole", stream_enc(p, n, level, 0, &a), 0);
+  t_eq("{name} enc bytes", stream_enc(p, n, level, 1, &b), 0);
+  t_eq("{name} enc random", stream_enc(p, n, level, 2, &c), 0);
+  t_ok("{name} enc bytes == whole", a.len == b.len && memcmp(a.data, b.data, a.len) == 0);
+  t_ok("{name} enc random == whole", a.len == c.len && memcmp(a.data, c.data, a.len) == 0);
+  for mode in 0..3 {
+    var r: PressBuf;
+    t_eq("{name} dec {mode}", stream_dec(a.data, a.len, mode, &r), 0);
+    t_ok("{name} dec same {mode}", tl_same(&r, p, n));
+    press_buf_free(&r);
+  }
+  var one: PressBuf;
+  t_eq("{name} one-shot reads stream", press_lz4_decompress(a.data, a.len, &one), 0);
+  t_ok("{name} one-shot same", tl_same(&one, p, n));
+  press_buf_free(&one);
+  press_buf_free(&a);
+  press_buf_free(&b);
+  press_buf_free(&c);
+}
+
+fn test_sizes() {
+  var sizes: int64[28] = [0, 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 31, 32, 33, 255, 256, 270, 271, 1000, 4096, 65535, 65536, 65537];
+  for kind in 0..6 {
+    for si in 0..28 {
+      var n: int64 = sizes[si];
+      var p: uint8* = tl_gen(kind, n, (uint64)(kind * 100 + si + 1));
+      for lv in 1..13 {
+        check_block("k{kind} n{n} L{lv}", p, n, lv);
+        check_frame("k{kind} n{n} L{lv}", p, n, lv);
+      }
+      free(p);
+    }
+  }
+  // Level 0 and negative levels mean level 1; big levels mean 12.
+  var q: uint8* = tl_gen(2, 5000, 9);
+  check_frame("level 0", q, 5000, 0);
+  check_frame("level -5", q, 5000, -5);
+  check_frame("level 99", q, 5000, 99);
+  free(q);
+}
+
+fn test_boundaries() {
+  // Block size boundaries of the one-shot encoder: 64 KiB, 256 KiB, 1 MiB, 4 MiB.
+  var sizes: int64[8] = [262143, 262144, 262145, 1048575, 1048576, 1048577, 4194304, 4194305];
+  for si in 0..8 {
+    var n: int64 = sizes[si];
+    var p: uint8* = tl_gen(2, n, (uint64)(si + 77));
+    check_frame("boundary {n} L1", p, n, 1);
+    if (si < 3) { check_frame("boundary {n} L5", p, n, 5); }
+    free(p);
+  }
+}
+
+fn test_streams() {
+  var sizes: int64[6] = [0, 1, 100, 65536, 70000, 200000];
+  for si in 0..6 {
+    var n: int64 = sizes[si];
+    var p: uint8* = tl_gen(4, n, (uint64)(si + 5));
+    check_stream("stream n{n} L1", p, n, 1);
+    check_stream("stream n{n} L4", p, n, 4);
+    free(p);
+  }
+  // Larger than one 4 MiB streaming block.
+  var big: int64 = 4194304 * 2 + 12345;
+  var p2: uint8* = tl_gen(4, big, 4242);
+  var a: PressBuf;
+  var b: PressBuf;
+  var r: PressBuf;
+  t_eq("big enc whole", stream_enc(p2, big, 1, 0, &a), 0);
+  t_eq("big enc random", stream_enc(p2, big, 1, 2, &b), 0);
+  t_ok("big enc same", a.len == b.len && memcmp(a.data, b.data, a.len) == 0);
+  t_eq("big dec random", stream_dec(a.data, a.len, 2, &r), 0);
+  t_ok("big dec same", tl_same(&r, p2, big));
+  press_buf_free(&a);
+  press_buf_free(&b);
+  press_buf_free(&r);
+  free(p2);
+}
+
+fn test_mixed_large() {
+  var n: int64 = 6 * 1048576 + 999;
+  var p: uint8* = tl_gen(4, n, 31337);
+  check_block("large", p, n, 1);
+  check_frame("large L1", p, n, 1);
+  check_frame("large L3", p, n, 3);
+  var small: PressBuf;
+  var big: PressBuf;
+  press_lz4_compress(p, n, 1, &small);
+  press_lz4_compress(p, n, 9, &big);
+  t_ok("text compresses", small.len < n * 9 / 10);
+  t_ok("level 9 not worse than level 1", big.len <= small.len);
+  press_buf_free(&small);
+  press_buf_free(&big);
+  free(p);
+}
+
+// Frame features built by hand: every combination of the optional flags.
+fn test_features() {
+  var n: int64 = 300000;
+  var p: uint8* = tl_gen(4, n, 555);
+  for flags in 0..16 {
+    for id in 4..8 {
+      var f: PressBuf;
+      var r: PressBuf;
+      var r2: PressBuf;
+      t_eq("build {flags}/{id}", tl_build_frame(p, n, 2, id, flags, &f), 0);
+      t_eq("features one-shot {flags}/{id}", press_lz4_decompress(f.data, f.len, &r), 0);
+      t_ok("features same {flags}/{id}", tl_same(&r, p, n));
+      t_eq("features stream {flags}/{id}", stream_dec(f.data, f.len, 2, &r2), 0);
+      t_ok("features stream same {flags}/{id}", tl_same(&r2, p, n));
+      press_buf_free(&f);
+      press_buf_free(&r);
+      press_buf_free(&r2);
+    }
+  }
+  free(p);
+}
+
+fn dec_both(f: PressBuf*, want_one: int32, want_stream: int32, name: string) {
+  var r: PressBuf;
+  var r2: PressBuf;
+  t_eq("{name} one-shot", press_lz4_decompress(f->data, f->len, &r), want_one);
+  t_eq("{name} stream", stream_dec(f->data, f->len, 1, &r2), want_stream);
+  press_buf_free(&r);
+  press_buf_free(&r2);
+}
+
+fn test_errors() {
+  var n: int64 = 5000;
+  var p: uint8* = tl_gen(2, n, 11);
+  var f: PressBuf;
+  tl_build_frame(p, n, 1, 4, 15, &f);
+  // The empty input is not a frame; a cut-off frame is truncated.
+  var e: PressBuf;
+  dec_both(&e, PRESS_E_TRUNC, PRESS_E_TRUNC, "empty");
+  for cut in 1..40 {
+    var t: PressBuf;
+    press_buf_append(&t, f.data, (int64)cut);
+    dec_both(&t, PRESS_E_TRUNC, PRESS_E_TRUNC, "cut {cut}");
+    press_buf_free(&t);
+  }
+  var t2: PressBuf;
+  press_buf_append(&t2, f.data, f.len - 1);
+  dec_both(&t2, PRESS_E_TRUNC, PRESS_E_TRUNC, "last byte cut");
+  press_buf_free(&t2);
+  // Bad magic, content checksum, block checksum, content size, trailing junk.
+  var bad: PressBuf;
+  press_buf_append(&bad, f.data, f.len);
+  bad.data[0] = 0x55;
+  dec_both(&bad, PRESS_E_DATA, PRESS_E_DATA, "bad magic");
+  bad.data[0] = 0x04;
+  bad.data[f.len - 1] = bad.data[f.len - 1] ^ 1;
+  dec_both(&bad, PRESS_E_CHECK, PRESS_E_CHECK, "bad content checksum");
+  bad.data[f.len - 1] = bad.data[f.len - 1] ^ 1;
+  bad.data[20] = bad.data[20] ^ 0x40;
+  var r: PressBuf;
+  var rc: int32 = press_lz4_decompress(bad.data, bad.len, &r);
+  t_ok("corrupt body is an error", rc < 0);
+  press_buf_free(&r);
+  bad.data[20] = bad.data[20] ^ 0x40;
+  bad.data[6] = bad.data[6] + 1;
+  dec_both(&bad, PRESS_E_CHECK, PRESS_E_CHECK, "bad header checksum");
+  bad.data[6] = bad.data[6] - 1;
+  press_buf_put32(&bad, 0xdeadbeef);
+  dec_both(&bad, PRESS_E_DATA, PRESS_E_DATA, "trailing junk");
+  press_buf_free(&bad);
+  // Dictionary id: header with the flag set (checksum fixed up).
+  var dict: PressBuf;
+  var h: uint8[16];
+  var q: uint8* = &h[0];
+  press_wr32(q, 0x184D2204);
+  q[4] = 0x61;
+  q[5] = 0x40;
+  press_wr32(q + 6, 1234);
+  q[10] = (uint8)((press_xxh32(q + 4, 6, 0) >> 8) & 255);
+  press_buf_append(&dict, q, 11);
+  press_buf_put32(&dict, 0);
+  dec_both(&dict, PRESS_E_UNSUPPORTED, PRESS_E_UNSUPPORTED, "dictionary");
+  press_buf_free(&dict);
+  // Wrong version bits and reserved bits.
+  var v: PressBuf;
+  press_buf_append(&v, f.data, f.len);
+  v.data[4] = 0x24 | 0x08;
+  dec_both(&v, PRESS_E_DATA, PRESS_E_DATA, "version 0");
+  press_buf_free(&v);
+  // Content size too small / too large.
+  var cs: PressBuf;
+  tl_build_frame(p, n, 1, 4, 4, &cs);
+  press_wr64(cs.data + 6, (uint64)(n + 1));
+  cs.data[14] = (uint8)((press_xxh32(cs.data + 4, 10, 0) >> 8) & 255);
+  dec_both(&cs, PRESS_E_DATA, PRESS_E_DATA, "content size too big");
+  press_wr64(cs.data + 6, (uint64)(n - 1));
+  cs.data[14] = (uint8)((press_xxh32(cs.data + 4, 10, 0) >> 8) & 255);
+  dec_both(&cs, PRESS_E_DATA, PRESS_E_DATA, "content size too small");
+  press_buf_free(&cs);
+  // Block checksum mismatch.
+  var bc: PressBuf;
+  tl_build_frame(p, n, 1, 4, 2, &bc);
+  bc.data[bc.len - 5] = bc.data[bc.len - 5] ^ 0x10;
+  dec_both(&bc, PRESS_E_CHECK, PRESS_E_CHECK, "bad block checksum");
+  press_buf_free(&bc);
+  press_buf_free(&f);
+  free(p);
+}
+
+fn test_limits() {
+  var n: int64 = 100000;
+  var p: uint8* = tl_gen(2, n, 21);
+  var f: PressBuf;
+  press_lz4_compress(p, n, 1, &f);
+  var blk: PressBuf;
+  press_lz4_block_compress(p, n, 1, &blk);
+  var lims: int64[6] = [1, 100, 5000, 65536, n - 1, n];
+  for i in 0..6 {
+    var r: PressBuf;
+    press_buf_limit(&r, lims[i]);
+    var want: int32 = PRESS_E_LIMIT;
+    if (lims[i] >= n) { want = PRESS_OK; }
+    t_eq("frame limit {i}", press_lz4_decompress(f.data, f.len, &r), want);
+    if (want == PRESS_OK) { t_ok("frame limit result", tl_same(&r, p, n)); }
+    press_buf_free(&r);
+    var r2: PressBuf;
+    press_buf_limit(&r2, lims[i]);
+    t_eq("stream limit {i}", stream_dec(f.data, f.len, 2, &r2), want);
+    press_buf_free(&r2);
+    var r3: PressBuf;
+    press_buf_limit(&r3, lims[i]);
+    var rc3: int32 = press_lz4_block_decompress(blk.data, blk.len, &r3, n);
+    t_eq("block limit {i}", rc3, want);
+    if (want == PRESS_OK) { t_ok("block limit result", tl_same(&r3, p, n)); }
+    press_buf_free(&r3);
+  }
+  // Compression into a limited buffer.
+  var c: PressBuf;
+  press_buf_limit(&c, 20);
+  t_eq("compress limit", press_lz4_compress(p, n, 1, &c), PRESS_E_LIMIT);
+  press_buf_free(&c);
+  var c2: PressBuf;
+  press_buf_limit(&c2, f.len);
+  t_eq("compress exact limit", press_lz4_compress(p, n, 1, &c2), PRESS_OK);
+  t_ok("compress exact limit size", c2.len == f.len);
+  press_buf_free(&c2);
+  press_buf_free(&blk);
+  press_buf_free(&f);
+  free(p);
+}
+
+// Frames back to back, skippable frames and the legacy format.
+fn test_multi() {
+  var a: uint8* = tl_gen(2, 3000, 1);
+  var b: uint8* = tl_gen(1, 500, 2);
+  var f: PressBuf;
+  var want: PressBuf;
+  // skippable, frame a, empty frame, skippable (size 0), frame b
+  press_buf_put32(&f, 0x184D2A53);
+  press_buf_put32(&f, 5);
+  press_buf_append(&f, a, 5);
+  press_lz4_compress(a, 3000, 1, &f);
+  press_lz4_compress(a, 0, 1, &f);
+  press_buf_put32(&f, 0x184D2A5F);
+  press_buf_put32(&f, 0);
+  press_lz4_compress(b, 500, 3, &f);
+  press_buf_append(&want, a, 3000);
+  press_buf_append(&want, b, 500);
+  var r: PressBuf;
+  var r2: PressBuf;
+  t_eq("multi one-shot", press_lz4_decompress(f.data, f.len, &r), 0);
+  t_ok("multi same", tl_same(&r, want.data, want.len));
+  t_eq("multi stream", stream_dec(f.data, f.len, 1, &r2), 0);
+  t_ok("multi stream same", tl_same(&r2, want.data, want.len));
+  var only: PressBuf;
+  press_buf_put32(&only, 0x184D2A50);
+  press_buf_put32(&only, 3);
+  press_buf_append(&only, a, 3);
+  var r3: PressBuf;
+  t_eq("only skippable", press_lz4_decompress(only.data, only.len, &r3), 0);
+  t_eq("only skippable empty", r3.len, 0);
+  var cutskip: PressBuf;
+  press_buf_append(&cutskip, only.data, only.len - 1);
+  dec_both(&cutskip, PRESS_E_TRUNC, PRESS_E_TRUNC, "cut skippable");
+  // Legacy frame: magic, then blocks of (size, data), 8 MiB per block.
+  var leg: PressBuf;
+  var lw: PressBuf;
+  press_buf_put32(&leg, 0x184C2102);
+  var blk: PressBuf;
+  press_lz4_block_compress(a, 3000, 1, &blk);
+  press_buf_put32(&leg, (uint32)blk.len);
+  press_buf_append(&leg, blk.data, blk.len);
+  press_buf_clear(&blk);
+  press_lz4_block_compress(b, 500, 1, &blk);
+  press_buf_put32(&leg, (uint32)blk.len);
+  press_buf_append(&leg, blk.data, blk.len);
+  var legr: PressBuf;
+  var legr2: PressBuf;
+  t_eq("legacy one-shot", press_lz4_decompress(leg.data, leg.len, &legr), 0);
+  t_ok("legacy same", tl_same(&legr, want.data, want.len));
+  t_eq("legacy stream", stream_dec(leg.data, leg.len, 1, &legr2), 0);
+  t_ok("legacy stream same", tl_same(&legr2, want.data, want.len));
+  // A legacy frame followed by a normal frame.
+  press_lz4_compress(a, 3000, 1, &leg);
+  var legr3: PressBuf;
+  t_eq("legacy then frame", press_lz4_decompress(leg.data, leg.len, &legr3), 0);
+  t_eq("legacy then frame len", legr3.len, 3000 + 500 + 3000);
+  press_buf_free(&legr3);
+  press_buf_free(&legr);
+  press_buf_free(&legr2);
+  press_buf_free(&lw);
+  press_buf_free(&leg);
+  press_buf_free(&blk);
+  press_buf_free(&cutskip);
+  press_buf_free(&r3);
+  press_buf_free(&only);
+  press_buf_free(&r);
+  press_buf_free(&r2);
+  press_buf_free(&want);
+  press_buf_free(&f);
+  free(a);
+  free(b);
+}
+
+// A frame with linked blocks whose second block points into the first.
+fn test_linked() {
+  var h: uint8[16];
+  var q: uint8* = &h[0];
+  press_wr32(q, 0x184D2204);
+  q[4] = 0x40;     // linked, no checksums
+  q[5] = 0x40;
+  q[6] = (uint8)((press_xxh32(q + 4, 2, 0) >> 8) & 255);
+  var f: PressBuf;
+  press_buf_append(&f, q, 7);
+  // block 1: stored 16 bytes
+  var s1: string = "abcdefgh12345678";
+  press_buf_put32(&f, 0x80000000 | 16);
+  press_buf_append(&f, s1.chars, 16);
+  // block 2: literal "X", match of 8 bytes at offset 16, literal "Y"
+  var b2: uint8[8] = [0x14, 88, 16, 0, 0x10, 89, 0, 0];
+  press_buf_put32(&f, 6);
+  press_buf_append(&f, &b2[0], 6);
+  press_buf_put32(&f, 0);
+  var want: string = "abcdefgh12345678Xbcdefgh1Y";
+  var r: PressBuf;
+  var r2: PressBuf;
+  t_eq("linked one-shot", press_lz4_decompress(f.data, f.len, &r), 0);
+  t_ok("linked same", tl_same(&r, want.chars, (int64)want.length));
+  t_eq("linked stream", stream_dec(f.data, f.len, 1, &r2), 0);
+  t_ok("linked stream same", tl_same(&r2, want.chars, (int64)want.length));
+  // The same bytes with independent blocks must fail: the match reaches
+  // into the previous block.
+  f.data[4] = 0x60;
+  f.data[6] = (uint8)((press_xxh32(f.data + 4, 2, 0) >> 8) & 255);
+  dec_both(&f, PRESS_E_DATA, PRESS_E_DATA, "independent reach back");
+  press_buf_free(&f);
+  press_buf_free(&r);
+  press_buf_free(&r2);
+}
+
+// Raw blocks that are wrong in the ways the decoder must catch.
+fn test_bad_blocks() {
+  var out: PressBuf;
+  var b1: uint8[4] = [0x00, 0, 0, 0];
+  t_eq("empty block ok", press_lz4_block_decompress(&b1[0], 1, &out, 10), 0);
+  t_eq("empty input", press_lz4_block_decompress(&b1[0], 0, &out, 10), PRESS_E_TRUNC);
+  var b2: uint8[8] = [0x11, 65, 0, 0, 0x10, 66, 0, 0];     // offset 0
+  t_eq("offset zero", press_lz4_block_decompress(&b2[0], 6, &out, 100), PRESS_E_DATA);
+  var b3: uint8[8] = [0x11, 65, 5, 0, 0x10, 66, 0, 0];     // offset 5, only 1 byte so far
+  t_eq("offset too far", press_lz4_block_decompress(&b3[0], 6, &out, 100), PRESS_E_DATA);
+  var b4: uint8[8] = [0x1f, 65, 1, 0, 255, 255, 0, 0];     // length bytes cut off
+  t_eq("length cut off", press_lz4_block_decompress(&b4[0], 6, &out, 1000000), PRESS_E_DATA);
+  var b5: uint8[8] = [0x50, 65, 66, 67, 68, 0, 0, 0];      // 5 literals, only 4 present
+  t_eq("literals cut off", press_lz4_block_decompress(&b5[0], 5, &out, 100), PRESS_E_DATA);
+  var b6: uint8[8] = [0x11, 65, 1, 0, 0, 0, 0, 0];         // ends right after a match
+  t_eq("ends after match", press_lz4_block_decompress(&b6[0], 4, &out, 100), PRESS_E_DATA);
+  var b7: uint8[8] = [0x1f, 65, 1, 0, 0, 0x10, 66, 0];     // 1 + 19 + 1 bytes
+  var r7: PressBuf;
+  t_eq("rle match", press_lz4_block_decompress(&b7[0], 7, &r7, 21), 0);
+  t_eq("rle match len", r7.len, 21);
+  t_ok("rle match bytes", r7.data[0] == 65 && r7.data[19] == 65 && r7.data[20] == 66);
+  var r8: PressBuf;
+  t_eq("rle match max_out", press_lz4_block_decompress(&b7[0], 7, &r8, 20), PRESS_E_LIMIT);
+  press_buf_free(&r7);
+  press_buf_free(&r8);
+  press_buf_free(&out);
+  // A huge claimed length must fail fast, not allocate.
+  var huge: uint8[16] = [0xf0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255];
+  var r9: PressBuf;
+  t_eq("huge literal run", press_lz4_block_decompress(&huge[0], 16, &r9, 100000000), PRESS_E_DATA);
+  press_buf_free(&r9);
+}
+
+fn test_args() {
+  var out: PressBuf;
+  t_eq("null src", press_lz4_compress((uint8*)0, 5, 1, &out), PRESS_E_ARG);
+  t_eq("negative n", press_lz4_compress((uint8*)8, -1, 1, &out), PRESS_E_ARG);
+  t_eq("null src ok when empty", press_lz4_compress((uint8*)0, 0, 1, &out), 0);
+  var e: PressLz4Enc;
+  press_lz4_enc_init(&e, 1);
+  t_eq("enc finish", press_lz4_enc_finish(&e, &out), 0);
+  t_eq("enc feed after finish", press_lz4_enc_feed(&e, (uint8*)8, 0, &out), PRESS_E_STATE);
+  press_lz4_enc_free(&e);
+  press_buf_free(&out);
+  t_ok("bound grows", press_lz4_block_bound(1000) > 1000);
+}
+
+fn main() -> int32 {
+  test_sizes();
+  test_boundaries();
+  test_streams();
+  test_features();
+  test_errors();
+  test_limits();
+  test_multi();
+  test_linked();
+  test_bad_blocks();
+  test_args();
+  test_mixed_large();
+  return t_done("lz4");
+}

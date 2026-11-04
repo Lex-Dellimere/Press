@@ -1,0 +1,144 @@
+// Interop with the reference `lz4` command line tool, both directions.
+// Skipped (with a note) when `lz4` is not installed.
+
+import "press/press";
+import "press/lz4/lz4";
+import "tutil";
+import "lz4util";
+import "std/mem";
+import "std/io";
+import "std/system";
+
+const IO_DIR: string = "build/tmp/lz4io";
+
+fn sh(cmd: string) -> int32 {
+  var n: int64 = (int64)cmd.length;
+  var c: uint8* = (uint8*)malloc(n + 1);
+  memcpy(c, cmd.chars, n);
+  c[n] = 0;
+  var rc: int32 = system((cstring)c);
+  free(c);
+  return rc;
+}
+
+fn write_file(path: string, p: uint8*, n: int64) -> bool {
+  var fp: cstring = fopen((cstring)path.chars, "wb");
+  if (fp == 0) { return false; }
+  if (n > 0) { fwrite((cstring)p, 1, n, fp); }
+  fclose(fp);
+  return true;
+}
+
+fn read_file(path: string, out: PressBuf*) -> bool {
+  var fp: cstring = fopen((cstring)path.chars, "rb");
+  if (fp == 0) { return false; }
+  var chunk: uint8* = (uint8*)malloc(65536);
+  while (true) {
+    var got: int64 = fread((cstring)chunk, 1, 65536, fp);
+    if (got <= 0) { break; }
+    press_buf_append(out, chunk, got);
+  }
+  free(chunk);
+  fclose(fp);
+  return true;
+}
+
+// Our frame -> lz4 -d -> compare.
+fn ours_to_lz4(name: string, frame: uint8*, fn_: int64, p: uint8*, n: int64) {
+  var f: string = "{IO_DIR}/ours.lz4";
+  var o: string = "{IO_DIR}/ours.out";
+  t_ok("{name} write", write_file(f, frame, fn_));
+  var rc: int32 = sh("lz4 -d -f -q -c {f} > {o} 2>/dev/null");
+  t_eq("{name} lz4 -d status", rc, 0);
+  var r: PressBuf;
+  t_ok("{name} read back", read_file(o, &r));
+  t_ok("{name} lz4 -d output", tl_same(&r, p, n));
+  press_buf_free(&r);
+}
+
+// lz4 output -> our decoders -> compare.
+fn lz4_to_ours(name: string, opts: string, p: uint8*, n: int64) {
+  var raw: string = "{IO_DIR}/in.raw";
+  var f: string = "{IO_DIR}/theirs.lz4";
+  t_ok("{name} write raw", write_file(raw, p, n));
+  var rc: int32 = sh("lz4 {opts} -f -q -c {raw} > {f} 2>/dev/null");
+  t_eq("{name} lz4 status", rc, 0);
+  var c: PressBuf;
+  t_ok("{name} read lz4 output", read_file(f, &c));
+  var r: PressBuf;
+  var rc2: int32 = press_lz4_decompress(c.data, c.len, &r);
+  t_eq("{name} we decode", rc2, 0);
+  t_ok("{name} same bytes", tl_same(&r, p, n));
+  // Stream decode with 1 to 7 byte pieces.
+  var d: PressLz4Dec;
+  var r2: PressBuf;
+  press_lz4_dec_init(&d);
+  var pos: int64 = 0;
+  var rc3: int32 = 0;
+  while (rc3 == 0 && pos < c.len) {
+    var k: int64 = 1 + (pos % 7);
+    if (k > c.len - pos) { k = c.len - pos; }
+    rc3 = press_lz4_dec_feed(&d, c.data + pos, k, &r2);
+    pos = pos + k;
+  }
+  if (rc3 == 0) { rc3 = press_lz4_dec_finish(&d); }
+  press_lz4_dec_free(&d);
+  t_eq("{name} we stream-decode", rc3, 0);
+  t_ok("{name} stream same bytes", tl_same(&r2, p, n));
+  press_buf_free(&c);
+  press_buf_free(&r);
+  press_buf_free(&r2);
+}
+
+fn main() -> int32 {
+  if (sh("command -v lz4 >/dev/null 2>&1") != 0) {
+    println("lz4 interop: the lz4 tool was not found, skipping");
+    return t_done("lz4 interop (skipped)");
+  }
+  sh("mkdir -p {IO_DIR}");
+  var sizes: int64[7] = [0, 1, 1000, 100000, 1500000, 3000000, 9000000];
+  var kinds: int32[7] = [2, 2, 4, 1, 4, 0, 4];
+  // Our frames, decoded by lz4.
+  for i in 0..7 {
+    var n: int64 = sizes[i];
+    var p: uint8* = tl_gen(kinds[i], n, (uint64)(i + 400));
+    for lv in 1..13 {
+      if (lv == 1 || lv == 2 || lv == 5 || lv == 9 || lv == 12) {
+        var f: PressBuf;
+        press_lz4_compress(p, n, lv, &f);
+        ours_to_lz4("one-shot n{n} L{lv}", f.data, f.len, p, n);
+        press_buf_free(&f);
+      }
+    }
+    var f2: PressBuf;
+    var e: PressLz4Enc;
+    press_lz4_enc_init(&e, 3);
+    press_lz4_enc_feed(&e, p, n, &f2);
+    press_lz4_enc_finish(&e, &f2);
+    press_lz4_enc_free(&e);
+    ours_to_lz4("stream n{n}", f2.data, f2.len, p, n);
+    press_buf_free(&f2);
+    free(p);
+  }
+  // Every optional header feature, built by hand, decoded by lz4.
+  var q: uint8* = tl_gen(4, 700000, 12);
+  for flags in 0..16 {
+    var f3: PressBuf;
+    tl_build_frame(q, 700000, 2, 4 + (flags % 4), flags, &f3);
+    ours_to_lz4("features {flags}", f3.data, f3.len, q, 700000);
+    press_buf_free(&f3);
+  }
+  free(q);
+  // Their frames, decoded by us.
+  var opts: string[16] = ["-1", "-9", "-12", "-1 --content-size", "-9 --content-size", "-1 -BD", "-9 -BD", "-1 -BX", "-1 -BD -BX --content-size", "-1 -B4 -BD", "-3 -B5 -BD -BX", "-1 -B6", "-1 --no-frame-crc", "-1 -l", "-9 -l", "-1 -B4"];
+  for i in 0..7 {
+    var n2: int64 = sizes[i];
+    var p2: uint8* = tl_gen(kinds[i], n2, (uint64)(i + 900));
+    for oi in 0..16 {
+      var skip: bool = n2 > 3000000 && (oi == 2 || oi == 4 || oi == 6);
+      if (!skip) { lz4_to_ours("n{n2} lz4 {opts[oi]}", opts[oi], p2, n2); }
+    }
+    free(p2);
+  }
+  return t_done("lz4 interop");
+}

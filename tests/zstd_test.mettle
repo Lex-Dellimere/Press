@@ -1,0 +1,300 @@
+// Zstandard round trips: sizes, levels, block edges, data kinds, streaming
+// in both directions, limits and hand-made frames.
+import "press/press";
+import "press/zstd/zstd";
+import "tutil";
+import "std/mem";
+
+// Text-like bytes: words of a small vocabulary with skewed frequencies.
+fn gen_text(p: uint8*, n: int64) {
+  var words: string = "the of and to in is that it for was on are with as be at this have from or by one had not but what all were when we there can an your which their said if do will each about how up out them then she many some so these would other into has more her two like him see time could no make than first been its who now people my made over did down only way find use may water long little very after words called just where most know";
+  var i: int64 = 0;
+  var wl: int64 = (int64)words.length;
+  while (i < n) {
+    var r: uint64 = t_rand();
+    var a: int64 = (int64)((r >> 8) % (uint64)wl);
+    // Skew toward the front of the list.
+    if ((r & 3) != 0) { a = a / 4; }
+    while (a > 0 && words.chars[a - 1] != 32) { a = a - 1; }
+    while (i < n && a < wl && words.chars[a] != 32) { p[i] = words.chars[a]; i = i + 1; a = a + 1; }
+    if (i < n) {
+      if ((r >> 40) % 13 == 0) { p[i] = 10; } else if ((r >> 40) % 11 == 0) { p[i] = 44; } else { p[i] = 32; }
+      i = i + 1;
+    }
+  }
+}
+
+fn gen_random(p: uint8*, n: int64) {
+  for i in 0..n { p[i] = (uint8)(t_rand() >> 56); }
+}
+
+// Runs of repeated short patterns, some long single-byte runs.
+fn gen_rep(p: uint8*, n: int64) {
+  var i: int64 = 0;
+  while (i < n) {
+    var r: uint64 = t_rand();
+    var per: int64 = (int64)(r % 9) + 1;
+    var run: int64 = (int64)((r >> 8) % 3000) + 1;
+    if ((r >> 30) % 5 == 0) { per = 1; run = run * 40; }
+    var base: int64 = i;
+    for k in 0..per { if (i < n) { p[i] = (uint8)(t_rand() >> 60); i = i + 1; } }
+    while (i < n && run > 0) { p[i] = p[i - per]; i = i + 1; run = run - 1; }
+    if (i == base) { i = i + 1; }
+  }
+}
+
+fn same(a: uint8*, an: int64, b: uint8*, bn: int64) -> bool {
+  if (an != bn) { return false; }
+  if (an == 0) { return true; }
+  return memcmp(a, b, an) == 0;
+}
+
+// Compresses, checks the result decodes to the input, returns the size.
+fn round(name: string, p: uint8*, n: int64, level: int32) -> int64 {
+  var c: PressBuf;
+  var d: PressBuf;
+  var rc: int32 = press_zstd_compress(p, n, level, &c);
+  t_eq(name, (int64)rc, 0);
+  rc = press_zstd_decompress(c.data, c.len, &d);
+  t_eq(name, (int64)rc, 0);
+  t_ok(name, same(d.data, d.len, p, n));
+  var sz: int64 = c.len;
+  press_buf_free(&c);
+  press_buf_free(&d);
+  return sz;
+}
+
+// Streaming encode with the given split pattern (0 = random, else fixed).
+fn stream_enc(p: uint8*, n: int64, level: int32, step: int64, out: PressBuf*) -> int32 {
+  var z: PressZstdEnc;
+  var rc: int32 = press_zstd_enc_init(&z, level);
+  if (rc != PRESS_OK) { return rc; }
+  var at: int64 = 0;
+  while (at < n && rc == PRESS_OK) {
+    var t: int64 = step;
+    if (step == 0) { t = (int64)(t_rand() % 70000); }
+    if (t > n - at) { t = n - at; }
+    rc = press_zstd_enc_feed(&z, p + at, t, out);
+    at = at + t;
+  }
+  if (rc == PRESS_OK) { rc = press_zstd_enc_finish(&z, out); }
+  press_zstd_enc_free(&z);
+  return rc;
+}
+
+/// Streaming decode with the given split pattern (0 = random).
+fn stream_dec(p: uint8*, n: int64, step: int64, out: PressBuf*) -> int32 {
+  var z: PressZstdDec;
+  var rc: int32 = press_zstd_dec_init(&z);
+  if (rc != PRESS_OK) { return rc; }
+  var at: int64 = 0;
+  while (at < n && rc == PRESS_OK) {
+    var t: int64 = step;
+    if (step == 0) { t = (int64)(t_rand() % 5000); }
+    if (t > n - at) { t = n - at; }
+    rc = press_zstd_dec_feed(&z, p + at, t, out);
+    at = at + t;
+  }
+  if (rc == PRESS_OK) { rc = press_zstd_dec_finish(&z); }
+  press_zstd_dec_free(&z);
+  return rc;
+}
+
+fn test_small() {
+  var p: uint8* = (uint8*)malloc(4096);
+  gen_text(p, 4096);
+  for n in 0..70 {
+    round("small text", p, n, 1);
+    round("small text", p, n, 3);
+    round("small text", p, n, 19);
+  }
+  gen_rep(p, 4096);
+  for n in 0..40 { round("small rep", p, n * 7, 5); }
+  // Empty input makes a frame that decodes to nothing.
+  var c: PressBuf;
+  t_eq("empty", (int64)press_zstd_compress(p, 0, 3, &c), 0);
+  t_ok("empty size", c.len > 4 && c.len < 20);
+  var d: PressBuf;
+  t_eq("empty dec", (int64)press_zstd_decompress(c.data, c.len, &d), 0);
+  t_eq("empty len", d.len, 0);
+  press_buf_free(&c);
+  press_buf_free(&d);
+  free(p);
+}
+
+fn test_levels() {
+  var n: int64 = 200000;
+  var p: uint8* = (uint8*)malloc(n);
+  gen_text(p, n);
+  var prev: int64 = 0;
+  var lv: int32 = -2;
+  while (lv <= 22) {
+    var sz: int64 = round("level", p, n, lv);
+    if (lv == 1) { prev = sz; }
+    if (lv == 19) { t_ok("19 beats 1", sz < prev); }
+    lv = lv + 1;
+  }
+  free(p);
+}
+
+fn test_edges() {
+  var n: int64 = 400000;
+  var p: uint8* = (uint8*)malloc(n);
+  var sizes: int64[8] = [131071, 131072, 131073, 262143, 262144, 262145, 393216, 400000];
+  for kind in 0..3 {
+    if (kind == 0) { gen_text(p, n); } else if (kind == 1) { gen_random(p, n); } else { gen_rep(p, n); }
+    for i in 0..8 {
+      round("edge", p, sizes[i], 1);
+      round("edge", p, sizes[i], 4);
+      round("edge", p, sizes[i], 8);
+    }
+  }
+  // Random data stays close to its size; repetitive data shrinks a lot.
+  gen_random(p, n);
+  var rs: int64 = round("random", p, n, 3);
+  t_ok("random not grown much", rs < n + n / 100 + 64);
+  gen_rep(p, n);
+  var ps: int64 = round("rep", p, n, 3);
+  t_ok("rep shrinks", ps < n / 10);
+  // One byte value: RLE blocks.
+  memset(p, 97, n);
+  var es: int64 = round("rle", p, n, 1);
+  t_ok("rle tiny", es < 64);
+  free(p);
+}
+
+fn test_big() {
+  var n: int64 = 3000000;
+  var p: uint8* = (uint8*)malloc(n);
+  gen_text(p, n);
+  var s1: int64 = round("big 1", p, n, 1);
+  var s3: int64 = round("big 3", p, n, 3);
+  var s7: int64 = round("big 7", p, n, 7);
+  t_ok("big ratio 1", s1 < n / 2);
+  t_ok("big 3 <= 1", s3 <= s1);
+  t_ok("big 7 <= 3", s7 <= s3);
+  free(p);
+}
+
+fn test_stream() {
+  var n: int64 = 300000;
+  var p: uint8* = (uint8*)malloc(n);
+  gen_text(p, n / 2);
+  gen_rep(p + n / 2, n / 2);
+  var one: PressBuf;
+  t_eq("one", (int64)press_zstd_compress(p, n, 3, &one), 0);
+  // Encoder fed 1 byte at a time, at random splits, and all at once.
+  var steps: int64[3] = [1, 0, 300000];
+  var levels: int32[3] = [1, 3, 8];
+  for i in 0..3 {
+    for j in 0..3 {
+      var c: PressBuf;
+      t_eq("stream enc", (int64)stream_enc(p, n, levels[j], steps[i], &c), 0);
+      var d: PressBuf;
+      t_eq("stream enc dec", (int64)press_zstd_decompress(c.data, c.len, &d), 0);
+      t_ok("stream enc same", same(d.data, d.len, p, n));
+      var d2: PressBuf;
+      t_eq("stream enc+dec", (int64)stream_dec(c.data, c.len, steps[i], &d2), 0);
+      t_ok("stream enc+dec same", same(d2.data, d2.len, p, n));
+      press_buf_free(&c);
+      press_buf_free(&d);
+      press_buf_free(&d2);
+    }
+  }
+  // Decoder fed 1 byte at a time and at random splits equals one-shot.
+  var dsteps: int64[3] = [1, 0, 7];
+  for i in 0..3 {
+    var d: PressBuf;
+    t_eq("stream dec", (int64)stream_dec(one.data, one.len, dsteps[i], &d), 0);
+    t_ok("stream dec same", same(d.data, d.len, p, n));
+    press_buf_free(&d);
+  }
+  // Several frames with a skippable frame between them.
+  var multi: PressBuf;
+  press_buf_append(&multi, one.data, one.len);
+  var skip: uint8[12] = [0x5A, 0x2A, 0x4D, 0x18, 4, 0, 0, 0, 1, 2, 3, 4];
+  press_buf_append(&multi, &skip[0], 12);
+  t_eq("multi c", (int64)press_zstd_compress(p, 1000, 1, &multi), 0);
+  press_buf_append(&multi, one.data, one.len);
+  var md: PressBuf;
+  t_eq("multi", (int64)press_zstd_decompress(multi.data, multi.len, &md), 0);
+  t_eq("multi len", md.len, n * 2 + 1000);
+  t_ok("multi a", same(md.data, n, p, n));
+  t_ok("multi b", same(md.data + n, 1000, p, 1000));
+  t_ok("multi c", same(md.data + n + 1000, n, p, n));
+  var ms: PressBuf;
+  t_eq("multi stream", (int64)stream_dec(multi.data, multi.len, 0, &ms), 0);
+  t_ok("multi stream same", same(ms.data, ms.len, md.data, md.len));
+  // Cut short: streaming finish says TRUNC, one-shot says TRUNC.
+  var cut: PressBuf;
+  t_eq("cut", (int64)stream_dec(one.data, one.len - 3, 0, &cut), (int64)PRESS_E_TRUNC);
+  var cut2: PressBuf;
+  t_eq("cut one-shot", (int64)press_zstd_decompress(one.data, one.len - 3, &cut2), (int64)PRESS_E_TRUNC);
+  t_eq("cut one-shot len", cut2.len, 0);
+  press_buf_free(&cut);
+  press_buf_free(&ms);
+  press_buf_free(&md);
+  press_buf_free(&multi);
+  press_buf_free(&one);
+  free(p);
+}
+
+fn test_limits() {
+  var n: int64 = 500000;
+  var p: uint8* = (uint8*)malloc(n);
+  gen_text(p, n);
+  var c: PressBuf;
+  press_zstd_compress(p, n, 3, &c);
+  var d: PressBuf;
+  press_buf_limit(&d, n - 1);
+  t_eq("limit one-shot", (int64)press_zstd_decompress(c.data, c.len, &d), (int64)PRESS_E_LIMIT);
+  var d2: PressBuf;
+  press_buf_limit(&d2, n - 1);
+  t_eq("limit stream", (int64)stream_dec(c.data, c.len, 0, &d2), (int64)PRESS_E_LIMIT);
+  var d3: PressBuf;
+  press_buf_limit(&d3, n);
+  t_eq("limit exact", (int64)press_zstd_decompress(c.data, c.len, &d3), 0);
+  // Window limit: a 500 KB single-segment frame needs a 500 KB window.
+  var d4: PressBuf;
+  t_eq("window max", (int64)press_zstd_decompress_ex(c.data, c.len, &d4, 100000), (int64)PRESS_E_LIMIT);
+  var z: PressZstdDec;
+  press_zstd_dec_init(&z);
+  z.window_max = 100000;
+  var d5: PressBuf;
+  t_eq("window max stream", (int64)press_zstd_dec_feed(&z, c.data, c.len, &d5), (int64)PRESS_E_LIMIT);
+  press_zstd_dec_free(&z);
+  // A dictionary ID is not supported.
+  var dict: uint8[16] = [0x28, 0xB5, 0x2F, 0xFD, 0x21, 5, 7, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+  var d6: PressBuf;
+  t_eq("dict", (int64)press_zstd_decompress(&dict[0], 16, &d6), (int64)PRESS_E_UNSUPPORTED);
+  // Bad magic, bad checksum.
+  var d7: PressBuf;
+  t_eq("magic", (int64)press_zstd_decompress(p, 100, &d7), (int64)PRESS_E_DATA);
+  c.data[c.len - 1] = (uint8)(c.data[c.len - 1] ^ 1);
+  var d8: PressBuf;
+  t_eq("checksum", (int64)press_zstd_decompress(c.data, c.len, &d8), (int64)PRESS_E_CHECK);
+  // Streaming calls in the wrong order.
+  var ze: PressZstdEnc;
+  press_zstd_enc_init(&ze, 1);
+  var o: PressBuf;
+  t_eq("enc finish", (int64)press_zstd_enc_finish(&ze, &o), 0);
+  t_eq("enc after finish", (int64)press_zstd_enc_feed(&ze, p, 10, &o), (int64)PRESS_E_STATE);
+  press_zstd_enc_free(&ze);
+  var od: PressBuf;
+  t_eq("enc empty stream", (int64)press_zstd_decompress(o.data, o.len, &od), 0);
+  t_eq("enc empty stream len", od.len, 0);
+  press_buf_free(&c);
+  press_buf_free(&d3);
+  free(p);
+}
+
+fn main() -> int32 {
+  t_seed(12345);
+  test_small();
+  test_levels();
+  test_edges();
+  test_big();
+  test_stream();
+  test_limits();
+  return t_done("zstd");
+}

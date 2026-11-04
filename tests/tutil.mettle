@@ -1,0 +1,131 @@
+// Shared helpers for the test programs.
+
+import "std/io";
+import "std/mem";
+import "std/process";
+import "std/conv";
+import "std/system";
+import "press/core/buf";
+
+var g_checks: int32 = 0;
+var g_fails: int32 = 0;
+
+export fn t_ok(name: string, cond: bool) {
+  g_checks = g_checks + 1;
+  if (!cond) {
+    g_fails = g_fails + 1;
+    println("FAIL {name}");
+  }
+}
+
+export fn t_eq(name: string, got: int64, want: int64) {
+  g_checks = g_checks + 1;
+  if (got != want) {
+    g_fails = g_fails + 1;
+    println("FAIL {name}: got {got}, want {want}");
+  }
+}
+
+export fn t_hex(v: uint64) -> string {
+  var digits: string = "0123456789abcdef";
+  var buf: uint8* = (uint8*)malloc(17);
+  for i in 0..16 { buf[i] = digits.chars[(v >> (uint64)((15 - i) * 4)) & 15]; }
+  buf[16] = 0;
+  return str_from_bytes((cstring)buf, 16);
+}
+
+export fn t_eqx(name: string, got: uint64, want: uint64) {
+  g_checks = g_checks + 1;
+  if (got != want) {
+    g_fails = g_fails + 1;
+    println("FAIL {name}: got {t_hex(got)}, want {t_hex(want)}");
+  }
+}
+
+// A simple fast PRNG (xorshift64*) so tests are repeatable.
+var g_rng: uint64 = 88172645463325252;
+export fn t_seed(s: uint64) { g_rng = s; if (g_rng == 0) { g_rng = 1; } }
+export fn t_rand() -> uint64 {
+  g_rng = g_rng ^ (g_rng >> 12);
+  g_rng = g_rng ^ (g_rng << 25);
+  g_rng = g_rng ^ (g_rng >> 27);
+  return g_rng * 2685821657736338717;
+}
+
+export fn t_done(what: string) -> int32 {
+  if (g_fails > 0) {
+    println("{what}: {g_fails} of {g_checks} checks failed");
+    return 1;
+  }
+  println("{what}: {g_checks} checks passed");
+  return 0;
+}
+
+// File helpers for the tests that talk to the real command-line tools.
+
+export fn t_write_file(path: string, p: uint8*, n: int64) -> bool {
+  var fp: cstring = fopen(cstr(path, &malloc), "wb");
+  if (fp == 0) { return false; }
+  var w: int64 = 0;
+  if (n > 0) { w = fwrite((cstring)p, 1, n, fp); }
+  fclose(fp);
+  return w == n;
+}
+
+// Reads a whole file into b (appending). Returns false if it cannot be opened.
+export fn t_read_file(path: string, b: PressBuf*) -> bool {
+  var fp: cstring = fopen(cstr(path, &malloc), "rb");
+  if (fp == 0) { return false; }
+  while (true) {
+    if (press_buf_reserve(b, 65536) != 0) { fclose(fp); return false; }
+    var got: int64 = fread((cstring)(b->data + b->len), 1, 65536, fp);
+    b->len = b->len + got;
+    if (got < 65536) { break; }
+  }
+  fclose(fp);
+  return true;
+}
+
+// Runs a shell command; true when it exits with status 0.
+export fn t_sh(cmd: string) -> bool {
+  return system(cstr(cmd, &malloc)) == 0;
+}
+
+// True when a command-line tool is on PATH.
+export fn t_have(tool: string) -> bool {
+  return t_sh("command -v " + tool + " >/dev/null 2>&1");
+}
+
+// Test data that looks a bit like text: words from a small list, with
+// punctuation and line breaks, so it compresses like real documents.
+export fn t_text(b: PressBuf*, n: int64) {
+  var words: string = "the of and to in is that for it as was with be by on not he this are or his from at which but have an they you were her all she there would their we him been has when who will more no if out so said what up its about into than them can only other new some could time these two may then do first any my now such like our over man me even most made after also did many before must through back years where much your way well down should because each just those people how too little state good very make world still own see men work long get here between both life being under never day same another know while last might us great old year off come since against go came right used take three";
+  press_buf_reserve(b, n);
+  var nw: int64 = 0;
+  var starts: int64[400];
+  var lens: int64[400];
+  var i: int64 = 0;
+  while (i < (int64)words.length) {
+    var j: int64 = i;
+    while (j < (int64)words.length && words.chars[j] != 32) { j = j + 1; }
+    starts[nw] = i;
+    lens[nw] = j - i;
+    nw = nw + 1;
+    i = j + 1;
+  }
+  var col: int64 = 0;
+  var end: int64 = b->len + n;
+  while (b->len < end) {
+    var r: uint64 = t_rand();
+    // Zipf-like: small indexes are much more common.
+    var w: int64 = (int64)((r & 255) * ((r >> 8) & 255) * (uint64)nw >> 16);
+    for k in 0..lens[w] {
+      if (b->len < end) { b->data[b->len] = words.chars[starts[w] + k]; b->len = b->len + 1; }
+    }
+    col = col + lens[w] + 1;
+    var c: uint8 = 32;
+    if (((r >> 20) & 15) == 0) { c = 44; }
+    if (col > 70) { c = 10; col = 0; }
+    if (b->len < end) { b->data[b->len] = c; b->len = b->len + 1; }
+  }
+}

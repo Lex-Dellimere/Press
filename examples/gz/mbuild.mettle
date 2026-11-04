@@ -1,0 +1,11 @@
+import "mbuild/api";
+
+// A small dependent of Press: a gzip-like tool built on the streaming API.
+fn project() {
+  mb_package("press_gz_example", "0.1.0");
+  mb_bin("gz", "main.mettle");
+}
+
+fn deps() {
+  mb_dep_path("press", "../..");
+}

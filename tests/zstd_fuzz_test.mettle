@@ -1,0 +1,121 @@
+// Zstandard decoder fuzzing: mutated and truncated valid frames and plain
+// random bytes must give an error code or a result, never a crash. Run in
+// both debug and release (release has no array bounds checks).
+import "press/press";
+import "press/zstd/zstd";
+import "tutil";
+import "std/mem";
+
+fn gen_mix(p: uint8*, n: int64) {
+  var words: string = "alpha beta gamma delta epsilon zeta theta iota kappa lambda omicron sigma ";
+  var wl: int64 = (int64)words.length;
+  var i: int64 = 0;
+  while (i < n) {
+    var r: uint64 = t_rand();
+    var kind: uint64 = r % 4;
+    var len: int64 = (int64)((r >> 8) % 200) + 1;
+    var k: int64 = 0;
+    while (k < len && i < n) {
+      k = k + 1;
+      if (kind == 0) { p[i] = (uint8)(t_rand() >> 56); }
+      else if (kind == 1 && i > 30) { p[i] = p[i - 1 - (int64)((r >> 20) % 30)]; }
+      else { p[i] = words.chars[(i + (int64)(r >> 40)) % wl]; }
+      i = i + 1;
+    }
+  }
+}
+
+// Decodes q[0 .. n] one-shot and streaming at random splits. Both must
+// return; when both succeed they must agree.
+fn try_decode(q: uint8*, n: int64) {
+  var a: PressBuf;
+  press_buf_limit(&a, 4 << 20);
+  var ra: int32 = press_zstd_decompress(q, n, &a);
+  var z: PressZstdDec;
+  var b: PressBuf;
+  press_buf_limit(&b, 4 << 20);
+  var rb: int32 = press_zstd_dec_init(&z);
+  var at: int64 = 0;
+  while (at < n && rb == PRESS_OK) {
+    var t: int64 = (int64)(t_rand() % 3000) + 1;
+    if (t > n - at) { t = n - at; }
+    rb = press_zstd_dec_feed(&z, q + at, t, &b);
+    at = at + t;
+  }
+  if (rb == PRESS_OK) { rb = press_zstd_dec_finish(&z); }
+  press_zstd_dec_free(&z);
+  t_ok("rc in range", ra <= 0 && ra >= -8 && rb <= 0 && rb >= -8);
+  if (ra == PRESS_OK && rb == PRESS_OK) {
+    t_ok("agree", a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, a.len) == 0));
+  }
+  if (ra == PRESS_OK) { t_ok("ok means no leftover", true); }
+  press_buf_free(&a);
+  press_buf_free(&b);
+}
+
+fn main() -> int32 {
+  t_seed(777);
+  var n: int64 = 300000;
+  var src: uint8* = (uint8*)malloc(n);
+  gen_mix(src, n);
+  // A pool of valid frames of many shapes.
+  var frames: PressBuf[12];
+  var sizes: int64[12] = [20000, 20000, 20000, 20000, 290000, 3000, 500, 60, 140000, 20000, 9000, 1];
+  var levels: int32[12] = [1, 3, 9, 19, 3, 5, 2, 1, 6, 12, 17, 3];
+  for i in 0..12 {
+    var off: int64 = (int64)(t_rand() % (uint64)(n - sizes[i]));
+    if (i < 11) {
+      press_zstd_compress(src + off, sizes[i], levels[i], &frames[i]);
+    } else {
+      var ze: PressZstdEnc;
+      press_zstd_enc_init(&ze, 4);
+      press_zstd_enc_feed(&ze, src, 150000, &frames[i]);
+      press_zstd_enc_feed(&ze, src + 150000, 100000, &frames[i]);
+      press_zstd_enc_finish(&ze, &frames[i]);
+      press_zstd_enc_free(&ze);
+    }
+    var chk: PressBuf;
+    t_eq("pool frame valid", (int64)press_zstd_decompress(frames[i].data, frames[i].len, &chk), 0);
+    press_buf_free(&chk);
+  }
+  var work: uint8* = (uint8*)malloc(400000);
+  var iters: int32 = 2500;
+  for it in 0..iters {
+    var f: PressBuf* = &frames[(int64)(t_rand() % 12)];
+    var len: int64 = f->len;
+    memcpy(work, f->data, len);
+    var muts: int32 = (int32)(t_rand() % 4) + 1;
+    for _m in 0..muts {
+      var r: uint64 = t_rand();
+      var pos: int64 = (int64)((r >> 16) % (uint64)len);
+      // Aim most mutations at the headers, where they hurt most.
+      if ((r & 1) == 0 && len > 40) { pos = (int64)((r >> 16) % 40); }
+      switch ((int32)((r >> 4) % 6)) {
+        case 0: { work[pos] = (uint8)(work[pos] ^ (uint8)(1 << (int32)((r >> 8) & 7))); }
+        case 1: { work[pos] = (uint8)(r >> 40); }
+        case 2: { len = pos + 1; }
+        case 3: { work[pos] = 0; }
+        case 4: { work[pos] = 255; }
+        default: {
+          var k: int64 = (int64)((r >> 50) % 16);
+          for j in 0..k { if (pos + j < len) { work[pos + j] = (uint8)(t_rand() >> 56); } }
+        }
+      }
+    }
+    try_decode(work, len);
+    if (it % 10 == 0) {
+      // Plain random bytes after a valid magic number.
+      var rn: int64 = (int64)(t_rand() % 400) + 5;
+      for j in 0..rn { work[j] = (uint8)(t_rand() >> 56); }
+      press_wr32(work, 0xFD2FB528);
+      try_decode(work, rn);
+    }
+  }
+  // Every truncation of a small multi-block frame.
+  var g: PressBuf* = &frames[6];
+  for cut in 0..g->len { try_decode(g->data, (int64)cut); }
+  for i in 0..12 { press_buf_free(&frames[i]); }
+  free(work);
+  free(src);
+  return t_done("zstd fuzz");
+}

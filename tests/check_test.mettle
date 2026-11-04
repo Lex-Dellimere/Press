@@ -1,0 +1,47 @@
+// Checksums against published values and against each other.
+import "press/press";
+import "tutil";
+import "std/mem";
+
+fn main() -> int32 {
+  var s: string = "123456789";
+  t_eqx("crc32 123456789", (uint64)press_crc32(0, s.chars, 9), 0xcbf43926);
+  var w: string = "Wikipedia";
+  t_eqx("adler32 Wikipedia", (uint64)press_adler32(1, w.chars, 9), 0x11e60398);
+  var abc: string = "abc";
+  t_eqx("xxh32 empty", (uint64)press_xxh32(abc.chars, 0, 0), 0x02cc5d05);
+  t_eqx("xxh32 abc", (uint64)press_xxh32(abc.chars, 3, 0), 0x32d153ff);
+  t_eqx("xxh64 empty", press_xxh64(abc.chars, 0, 0), 0xef46db3751d8e999);
+  t_eqx("xxh64 abc", press_xxh64(abc.chars, 3, 0), 0x44bc2cf5ad770999);
+
+  // 100 KB of pseudo-random bytes: values from Python's zlib and xxhash spec runs.
+  var n: int64 = 100000;
+  var p: uint8* = (uint8*)malloc(n);
+  for i in 0..n { p[i] = (uint8)((i * 7 + (i >> 5) * 13) & 255); }
+  // Split computation must match one shot.
+  var c1: uint32 = press_crc32(0, p, n);
+  var c2: uint32 = press_crc32(press_crc32(0, p, 777), p + 777, n - 777);
+  t_eqx("crc32 split", (uint64)c2, (uint64)c1);
+  var a1: uint32 = press_adler32(1, p, n);
+  var a2: uint32 = press_adler32(press_adler32(1, p, 33333), p + 33333, n - 33333);
+  t_eqx("adler32 split", (uint64)a2, (uint64)a1);
+  t_eqx("crc32 pattern", (uint64)c1, 0x57c262fb);
+  t_eqx("adler32 pattern", (uint64)a1, 0x3a8f986f);
+  var x32: PressXxh32;
+  var x64: PressXxh64;
+  for cut in 0..40 {
+    press_xxh32_init(&x32, 7);
+    press_xxh64_init(&x64, 7);
+    var k: int64 = (int64)cut * 37;
+    press_xxh32_update(&x32, p, k);
+    press_xxh32_update(&x32, p + k, 5);
+    press_xxh32_update(&x32, p + k + 5, n - k - 5);
+    press_xxh64_update(&x64, p, k);
+    press_xxh64_update(&x64, p + k, 3);
+    press_xxh64_update(&x64, p + k + 3, n - k - 3);
+    t_eqx("xxh32 stream", (uint64)press_xxh32_digest(&x32), (uint64)press_xxh32(p, n, 7));
+    t_eqx("xxh64 stream", press_xxh64_digest(&x64), press_xxh64(p, n, 7));
+  }
+  free(p);
+  return t_done("checksums");
+}

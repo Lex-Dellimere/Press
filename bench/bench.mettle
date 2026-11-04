@@ -1,0 +1,168 @@
+// Benchmark: Press against the gzip, zstd and lz4 command-line tools.
+//
+//   mbuild bench                 # built-in test files
+//   mbuild bench FILE...         # your own files
+//
+// For each file and level it prints the compressed size and the speed of
+// compression and decompression in MB/s (best of three runs, one thread).
+// The tools' times include starting the process, so small files flatter
+// Press; use files of a few MB or more.
+
+import "std/io";
+import "std/mem";
+import "std/conv";
+import "std/bench";
+import "std/system";
+import "press/press";
+
+fn bn_read(path: string, b: PressBuf*) -> bool {
+  var fp: cstring = fopen(cstr(path, &malloc), "rb");
+  if (fp == 0) { return false; }
+  while (true) {
+    if (press_buf_reserve(b, 1048576) != 0) { fclose(fp); return false; }
+    var got: int64 = fread((cstring)(b->data + b->len), 1, 1048576, fp);
+    b->len = b->len + got;
+    if (got < 1048576) { break; }
+  }
+  fclose(fp);
+  return true;
+}
+
+fn bn_sh(cmd: string) -> int32 {
+  return system(cstr(cmd, &malloc));
+}
+
+fn bn_have(tool: string) -> bool {
+  return bn_sh("command -v " + tool + " >/dev/null 2>&1") == 0;
+}
+
+fn bn_mbs(n: int64, us: int64) -> string {
+  var t: int64 = us;
+  if (t < 1) { t = 1; }
+  var tenths: int64 = n * 10 / t;
+  return "{tenths / 10}.{tenths % 10}";
+}
+
+fn bn_pad(s: string, w: int64) -> string {
+  var r: string = s;
+  while ((int64)r.length < w) { r = r + " "; }
+  return r;
+}
+
+// Runs one Press codec: 0 gzip, 1 zstd, 2 lz4.
+fn bn_comp(kind: int32, p: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
+  if (kind == 0) { return press_gzip_compress(p, n, level, out); }
+  if (kind == 1) { return press_zstd_compress(p, n, level, out); }
+  return press_lz4_compress(p, n, level, out);
+}
+
+fn bn_decomp(kind: int32, p: uint8*, n: int64, out: PressBuf*) -> int32 {
+  if (kind == 0) { return press_gzip_decompress(p, n, out); }
+  if (kind == 1) { return press_zstd_decompress(p, n, out); }
+  return press_lz4_decompress(p, n, out);
+}
+
+fn bn_tool_cmd(kind: int32, level: int32, path: string, dec: bool) -> string {
+  if (kind == 0) {
+    if (dec) { return "gzip -dc build/bench/t.gz > /dev/null"; }
+    return "gzip -{level} -c " + path + " > build/bench/t.gz";
+  }
+  if (kind == 1) {
+    if (dec) { return "zstd -q -T1 -dc build/bench/t.zst > /dev/null"; }
+    var ultra: string = "";
+    if (level > 19) { ultra = "--ultra "; }
+    return "zstd -q -T1 " + ultra + "-{level} -c " + path + " > build/bench/t.zst";
+  }
+  if (dec) { return "lz4 -q -T1 -dc build/bench/t.lz4 > /dev/null"; }
+  return "lz4 -q -T1 -{level} -c " + path + " > build/bench/t.lz4";
+}
+
+fn bn_tool_out(kind: int32) -> string {
+  if (kind == 0) { return "build/bench/t.gz"; }
+  if (kind == 1) { return "build/bench/t.zst"; }
+  return "build/bench/t.lz4";
+}
+
+fn bn_time_tool(cmd: string) -> int64 {
+  var best: int64 = 0;
+  for r in 0..3 {
+    var t0: int64 = bench_time_us();
+    bn_sh(cmd);
+    var t1: int64 = bench_time_us();
+    if (r == 0 || t1 - t0 < best) { best = t1 - t0; }
+  }
+  return best;
+}
+
+fn bn_row(kind: int32, level: int32, path: string, src: PressBuf*, tool: string, have: bool) {
+  var c: PressBuf;
+  var o: PressBuf;
+  var cbest: int64 = 0;
+  var dbest: int64 = 0;
+  for r in 0..3 {
+    press_buf_clear(&c);
+    var t0: int64 = bench_time_us();
+    var rc: int32 = bn_comp(kind, src->data, src->len, level, &c);
+    var t1: int64 = bench_time_us();
+    if (rc != 0) { println("  compress failed: {press_error_text(rc)}"); return; }
+    press_buf_clear(&o);
+    var t2: int64 = bench_time_us();
+    rc = bn_decomp(kind, c.data, c.len, &o);
+    var t3: int64 = bench_time_us();
+    if (rc != 0 || o.len != src->len || memcmp(o.data, src->data, o.len) != 0) {
+      println("  round trip failed");
+      return;
+    }
+    if (r == 0 || t1 - t0 < cbest) { cbest = t1 - t0; }
+    if (r == 0 || t3 - t2 < dbest) { dbest = t3 - t2; }
+  }
+  var line: string = "  " + bn_pad(tool + " -{level}", 10) + bn_pad("{c.len}", 12)
+    + bn_pad(bn_mbs(src->len, cbest), 9) + bn_pad(bn_mbs(src->len, dbest), 9);
+  if (have) {
+    var ct: int64 = bn_time_tool(bn_tool_cmd(kind, level, path, false));
+    var tc: PressBuf;
+    bn_read(bn_tool_out(kind), &tc);
+    var dt: int64 = bn_time_tool(bn_tool_cmd(kind, level, path, true));
+    line = line + "| " + bn_pad("{tc.len}", 12) + bn_pad(bn_mbs(src->len, ct), 9) + bn_mbs(src->len, dt);
+    press_buf_free(&tc);
+  }
+  println(line);
+  press_buf_free(&c);
+  press_buf_free(&o);
+}
+
+fn bn_file(path: string) {
+  var src: PressBuf;
+  if (!bn_read(path, &src)) { println("cannot read {path}"); return; }
+  println("");
+  println("{path}: {src.len} bytes");
+  println("  " + bn_pad("codec", 10) + bn_pad("press size", 12) + bn_pad("comp", 9) + bn_pad("decomp", 9)
+    + "| " + bn_pad("tool size", 12) + bn_pad("comp", 9) + "decomp   (MB/s)");
+  var hg: bool = bn_have("gzip");
+  var hz: bool = bn_have("zstd");
+  var hl: bool = bn_have("lz4");
+  var gl: int32[3] = [1, 6, 9];
+  for i in 0..3 { bn_row(0, gl[i], path, &src, "gzip", hg); }
+  var zl: int32[4] = [1, 3, 9, 19];
+  for i in 0..4 { bn_row(1, zl[i], path, &src, "zstd", hz); }
+  var ll: int32[2] = [1, 9];
+  for i in 0..2 { bn_row(2, ll[i], path, &src, "lz4", hl); }
+  press_buf_free(&src);
+}
+
+fn main(argc: int32, argv: cstring*) -> int32 {
+  bn_sh("mkdir -p build/bench");
+  if (argc > 1) {
+    for i in 1..argc { bn_file(str_from_cstr(argv[i])); }
+    return 0;
+  }
+  // Default files: this project's source code, and the Mettle compiler
+  // binary when it can be found (a typical executable).
+  bn_sh("cat src/*.mettle src/*/*.mettle tests/*.mettle > build/bench/press-src.txt");
+  bn_sh("cat build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt > build/bench/src4.txt");
+  bn_file("build/bench/src4.txt");
+  if (bn_sh("cp \"$(command -v mettle || echo $METTLE)\" build/bench/mettle.bin 2>/dev/null") == 0) {
+    bn_file("build/bench/mettle.bin");
+  }
+  return 0;
+}

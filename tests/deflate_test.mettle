@@ -1,0 +1,72 @@
+// The DEFLATE encoder: round trips at every level, and output checked by the
+// gzip tool and Python's zlib.
+import "press/press";
+import "press/deflate/inflate";
+import "press/deflate/deflate";
+import "press/deflate/wrap";
+import "tutil";
+import "std/mem";
+import "std/io";
+
+fn round(name: string, p: uint8*, n: int64, level: int32) {
+  var c: PressBuf;
+  var o: PressBuf;
+  t_eq(name + " compress", (int64)press_deflate_compress(p, n, level, &c), 0);
+  t_eq(name + " decompress", (int64)press_deflate_decompress(c.data, c.len, &o), 0);
+  t_eq(name + " len", o.len, n);
+  if (o.len == n && n > 0) { t_ok(name + " bytes", memcmp(o.data, p, n) == 0); }
+  press_buf_clear(&c);
+  press_buf_clear(&o);
+  t_eq(name + " zlib", (int64)press_zlib_compress(p, n, level, &c), 0);
+  t_eq(name + " unzlib", (int64)press_zlib_decompress(c.data, c.len, &o), 0);
+  t_eq(name + " zlib len", o.len, n);
+  press_buf_free(&c);
+  press_buf_free(&o);
+}
+
+fn main() -> int32 {
+  t_sh("mkdir -p build/tmp");
+  var empty: uint8[1];
+  for lv in 0..10 { round("empty l{lv}", &empty[0], 0, lv); }
+  var one: uint8[1] = [65];
+  for lv in 0..10 { round("one l{lv}", &one[0], 1, lv); }
+  var b: PressBuf;
+  t_seed(11);
+  t_text(&b, 200000);
+  var mark: int64 = b.len;
+  for i in 0..30000 { press_buf_push(&b, (uint8)(t_rand() & 255)); }
+  for i in 0..100000 { press_buf_push(&b, (uint8)((i / 7) & 1)); }
+  for i in 0..70000 { press_buf_push(&b, 120); }
+  t_text(&b, 100000);
+  for lv in 0..10 {
+    round("mix l{lv}", b.data, b.len, lv);
+    var c: PressBuf;
+    press_deflate_compress(b.data, b.len, lv, &c);
+    println("level {lv}: {b.len} -> {c.len}");
+    press_buf_free(&c);
+  }
+  // Sizes near the block and window edges.
+  var sizes: int64[8] = [2, 3, 4, 5, 257, 32768, 32769, 65536];
+  for si in 0..8 { round("size {sizes[si]}", b.data + mark, sizes[si], 6); round("size {sizes[si]} l1", b.data + mark, sizes[si], 1); }
+  // Interop: gzip and Python must read what we write.
+  if (t_have("gzip")) {
+    t_write_file("build/tmp/def.bin", b.data, b.len);
+    var lvs: int32[4] = [1, 4, 6, 9];
+    for li in 0..4 {
+      var c: PressBuf;
+      press_gzip_compress(b.data, b.len, lvs[li], &c);
+      t_write_file("build/tmp/def.gz", c.data, c.len);
+      t_ok("gzip -t l{lvs[li]}", t_sh("gzip -t build/tmp/def.gz && gzip -dc build/tmp/def.gz | cmp -s - build/tmp/def.bin"));
+      press_buf_free(&c);
+    }
+  }
+  if (t_have("python3")) {
+    var c: PressBuf;
+    press_zlib_compress(b.data, b.len, 9, &c);
+    t_write_file("build/tmp/def.z", c.data, c.len);
+    var py: string = "import zlib\nassert zlib.decompress(open('build/tmp/def.z','rb').read())==open('build/tmp/def.bin','rb').read()\n";
+    t_write_file("build/tmp/chk.py", py.chars, (int64)py.length);
+    t_ok("python zlib reads ours", t_sh("python3 build/tmp/chk.py"));
+  }
+  return t_done("deflate");
+}

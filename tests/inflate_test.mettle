@@ -1,0 +1,80 @@
+// The DEFLATE decoder against data made by Python's zlib (every strategy
+// and level) and by the gzip tool, then truncated and corrupted copies.
+import "press/press";
+import "press/deflate/inflate";
+import "press/deflate/wrap";
+import "tutil";
+import "std/mem";
+import "std/io";
+
+fn check_one(name: string, orig: PressBuf*, kind: int32, path: string) {
+  var c: PressBuf;
+  if (!t_read_file(path, &c)) { t_ok(name + " read", false); return; }
+  var o: PressBuf;
+  var rc: int32 = 0;
+  if (kind == 0) { rc = press_deflate_decompress(c.data, c.len, &o); }
+  else if (kind == 1) { rc = press_zlib_decompress(c.data, c.len, &o); }
+  else { rc = press_gzip_decompress(c.data, c.len, &o); }
+  t_eq(name + " rc", (int64)rc, 0);
+  t_eq(name + " len", o.len, orig->len);
+  if (o.len == orig->len) { t_ok(name + " bytes", memcmp(o.data, orig->data, o.len) == 0); }
+  // Every truncation must fail cleanly; a sample of them is enough.
+  var step: int64 = c.len / 97 + 1;
+  var cut: int64 = 0;
+  while (cut < c.len) {
+    var t: PressBuf;
+    var r2: int32 = 0;
+    if (kind == 0) { r2 = press_deflate_decompress(c.data, cut, &t); }
+    else if (kind == 1) { r2 = press_zlib_decompress(c.data, cut, &t); }
+    else { r2 = press_gzip_decompress(c.data, cut, &t); }
+    t_ok(name + " truncated fails", r2 < 0);
+    press_buf_free(&t);
+    cut = cut + step;
+  }
+  press_buf_free(&c);
+  press_buf_free(&o);
+}
+
+fn main() -> int32 {
+  t_sh("mkdir -p build/tmp");
+  var orig: PressBuf;
+  t_seed(7);
+  t_text(&orig, 300000);
+  for i in 0..20000 { press_buf_push(&orig, (uint8)(t_rand() & 255)); }
+  for i in 0..5000 { press_buf_push(&orig, (uint8)(i & 3)); }
+  for i in 0..70000 { press_buf_push(&orig, 0); }
+  t_text(&orig, 5000);
+  t_write_file("build/tmp/inf.bin", orig.data, orig.len);
+  if (t_have("python3")) {
+    var py: string = "import zlib,sys\nd=open('build/tmp/inf.bin','rb').read()\nfor lv in [0,1,6,9]:\n for st in [0,1,2,3,4]:\n  c=zlib.compressobj(lv,8,-15,9,st); open('build/tmp/inf_%d_%d.raw'%(lv,st),'wb').write(c.compress(d)+c.flush())\nfor lv in [1,9]:\n open('build/tmp/inf_%d.z'%lv,'wb').write(zlib.compress(d,lv))\nc=zlib.compressobj(6,8,-15,9,0); open('build/tmp/inf_sync.raw','wb').write(c.compress(d[:1000])+c.flush(zlib.Z_SYNC_FLUSH)+c.compress(d[1000:])+c.flush(zlib.Z_FULL_FLUSH)+c.flush())\n";
+    t_write_file("build/tmp/mk.py", py.chars, (int64)py.length);
+    t_ok("python ran", t_sh("python3 build/tmp/mk.py"));
+    var lvs: int32[4] = [0, 1, 6, 9];
+    for li in 0..4 {
+      var lv: int32 = lvs[li];
+      for st in 0..5 {
+        check_one("raw l{lv} s{st}", &orig, 0, "build/tmp/inf_{lv}_{st}.raw");
+      }
+    }
+    check_one("zlib 1", &orig, 1, "build/tmp/inf_1.z");
+    check_one("zlib 9", &orig, 1, "build/tmp/inf_9.z");
+    check_one("raw sync flush", &orig, 0, "build/tmp/inf_sync.raw");
+  } else {
+    println("note: python3 not found, skipping zlib-made vectors");
+  }
+  if (t_have("gzip")) {
+    t_ok("gzip -1", t_sh("gzip -1 -c build/tmp/inf.bin > build/tmp/inf1.gz"));
+    t_ok("gzip -9", t_sh("gzip -9 -c build/tmp/inf.bin > build/tmp/inf9.gz"));
+    check_one("gzip -1", &orig, 2, "build/tmp/inf1.gz");
+    check_one("gzip -9", &orig, 2, "build/tmp/inf9.gz");
+    // Two members back to back decode as one.
+    t_sh("cat build/tmp/inf1.gz build/tmp/inf9.gz > build/tmp/inf2.gz");
+    var two: PressBuf;
+    press_buf_append(&two, orig.data, orig.len);
+    press_buf_append(&two, orig.data, orig.len);
+    check_one("gzip two members", &two, 2, "build/tmp/inf2.gz");
+  } else {
+    println("note: gzip not found, skipping");
+  }
+  return t_done("inflate");
+}

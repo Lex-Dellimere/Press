@@ -1,0 +1,128 @@
+// Streaming DEFLATE, zlib and gzip: any split of the input gives the same
+// result as one shot, flush points decode early, and limits hold.
+import "press/press";
+import "press/deflate/inflate";
+import "press/deflate/deflate";
+import "press/deflate/wrap";
+import "press/deflate/stream";
+import "tutil";
+import "std/mem";
+import "std/io";
+
+// Feeds src to a decoder in random pieces (1 byte each when tiny is set).
+fn dec_split(fmt: int32, src: PressBuf*, out: PressBuf*, tiny: bool) -> int32 {
+  var d: PressDeflateDec;
+  press_deflate_dec_init(&d, fmt);
+  var i: int64 = 0;
+  var rc: int32 = 0;
+  while (i < src->len && rc == 0) {
+    var k: int64 = 1;
+    if (!tiny) { k = (int64)(t_rand() % 70000) + 1; }
+    if (k > src->len - i) { k = src->len - i; }
+    rc = press_deflate_dec_feed(&d, src->data + i, k, out);
+    i = i + k;
+  }
+  if (rc == 0) { rc = press_deflate_dec_finish(&d); }
+  press_deflate_dec_free(&d);
+  return rc;
+}
+
+fn enc_split(fmt: int32, level: int32, p: uint8*, n: int64, out: PressBuf*) -> int32 {
+  var e: PressDeflateEnc;
+  var rc: int32 = press_deflate_enc_init(&e, fmt, level);
+  var i: int64 = 0;
+  while (i < n && rc == 0) {
+    var k: int64 = (int64)(t_rand() % 100000) + 1;
+    if (k > n - i) { k = n - i; }
+    rc = press_deflate_enc_feed(&e, p + i, k, out);
+    if (rc == 0 && (t_rand() % 8) == 0) { rc = press_deflate_enc_flush(&e, out); }
+    i = i + k;
+  }
+  if (rc == 0) { rc = press_deflate_enc_finish(&e, out); }
+  press_deflate_enc_free(&e);
+  return rc;
+}
+
+fn main() -> int32 {
+  t_sh("mkdir -p build/tmp");
+  var b: PressBuf;
+  t_seed(5);
+  t_text(&b, 700000);
+  for i in 0..50000 { press_buf_push(&b, (uint8)(t_rand() & 255)); }
+  t_text(&b, 300000);
+  var fmts: int32[3] = [PRESS_FMT_RAW, PRESS_FMT_ZLIB, PRESS_FMT_GZIP];
+  var lvs: int32[4] = [0, 1, 6, 9];
+  for fi in 0..3 {
+    for li in 0..4 {
+      var name: string = "fmt {fmts[fi]} l{lvs[li]}";
+      var c: PressBuf;
+      t_eq(name + " enc", (int64)enc_split(fmts[fi], lvs[li], b.data, b.len, &c), 0);
+      var o: PressBuf;
+      t_eq(name + " dec", (int64)dec_split(fmts[fi], &c, &o, false), 0);
+      t_eq(name + " len", o.len, b.len);
+      if (o.len == b.len) { t_ok(name + " same", memcmp(o.data, b.data, b.len) == 0); }
+      press_buf_clear(&o);
+      var o2: PressBuf;
+      if (fmts[fi] == PRESS_FMT_GZIP) { t_eq(name + " one-shot", (int64)press_gzip_decompress(c.data, c.len, &o2), 0); }
+      if (fmts[fi] == PRESS_FMT_ZLIB) { t_eq(name + " one-shot", (int64)press_zlib_decompress(c.data, c.len, &o2), 0); }
+      if (fmts[fi] == PRESS_FMT_RAW) { t_eq(name + " one-shot", (int64)press_deflate_decompress(c.data, c.len, &o2), 0); }
+      t_eq(name + " one-shot len", o2.len, b.len);
+      press_buf_free(&o2);
+      press_buf_free(&o);
+      press_buf_free(&c);
+    }
+  }
+  // Byte-at-a-time decode of a gzip stream, and AUTO detection.
+  var g: PressBuf;
+  press_gzip_compress(b.data, 200000, 6, &g);
+  var o3: PressBuf;
+  t_eq("tiny feed", (int64)dec_split(PRESS_FMT_AUTO, &g, &o3, true), 0);
+  t_eq("tiny feed len", o3.len, 200000);
+  if (o3.len == 200000) { t_ok("tiny feed same", memcmp(o3.data, b.data, 200000) == 0); }
+  var z: PressBuf;
+  press_zlib_compress(b.data, 1000, 1, &z);
+  press_buf_clear(&o3);
+  t_eq("auto zlib", (int64)dec_split(PRESS_FMT_AUTO, &z, &o3, false), 0);
+  t_eq("auto zlib len", o3.len, 1000);
+  // A cut-short stream is reported by finish.
+  press_buf_clear(&o3);
+  var cut: PressBuf;
+  press_buf_append(&cut, g.data, g.len - 3);
+  t_eq("cut short", (int64)dec_split(PRESS_FMT_GZIP, &cut, &o3, false), (int64)PRESS_E_TRUNC);
+  // Output limits: one-shot and streaming both stop at the limit.
+  var lim: PressBuf;
+  press_buf_limit(&lim, 100000);
+  t_eq("limit one-shot", (int64)press_gzip_decompress(g.data, g.len, &lim), (int64)PRESS_E_LIMIT);
+  press_buf_free(&lim);
+  press_buf_limit(&lim, 100000);
+  t_eq("limit stream", (int64)dec_split(PRESS_FMT_GZIP, &g, &lim, false), (int64)PRESS_E_LIMIT);
+  // A flush makes everything so far decodable before the stream ends.
+  var e: PressDeflateEnc;
+  press_deflate_enc_init(&e, PRESS_FMT_GZIP, 6);
+  var part: PressBuf;
+  press_deflate_enc_feed(&e, b.data, 5000, &part);
+  press_deflate_enc_flush(&e, &part);
+  var d: PressDeflateDec;
+  press_deflate_dec_init(&d, PRESS_FMT_GZIP);
+  var early: PressBuf;
+  t_eq("flush feed", (int64)press_deflate_dec_feed(&d, part.data, part.len, &early), 0);
+  t_eq("flush gives all", early.len, 5000);
+  press_deflate_dec_free(&d);
+  press_deflate_enc_free(&e);
+  // Streams made with the gzip tool, decoded in pieces.
+  if (t_have("gzip")) {
+    t_write_file("build/tmp/ds.bin", b.data, b.len);
+    t_sh("gzip -9 -c build/tmp/ds.bin > build/tmp/ds.gz");
+    var gz: PressBuf;
+    t_read_file("build/tmp/ds.gz", &gz);
+    var o4: PressBuf;
+    t_eq("gzip tool stream", (int64)dec_split(PRESS_FMT_GZIP, &gz, &o4, false), 0);
+    t_eq("gzip tool len", o4.len, b.len);
+    // Our streamed gzip, read by the tool.
+    var c2: PressBuf;
+    enc_split(PRESS_FMT_GZIP, 5, b.data, b.len, &c2);
+    t_write_file("build/tmp/ds2.gz", c2.data, c2.len);
+    t_ok("tool reads stream", t_sh("gzip -dc build/tmp/ds2.gz | cmp -s - build/tmp/ds.bin"));
+  }
+  return t_done("deflate streams");
+}
