@@ -1,0 +1,77 @@
+// The Zstandard reference's golden files (tests/vectors/zstd): frames that
+// must decode, frames that must be rejected, and inputs that once broke
+// encoders.
+import "press/press";
+import "tutil";
+import "std/mem";
+import "std/io";
+
+fn decode_ok(name: string, want_len: int64) {
+  var c: PressBuf;
+  var path: string = "tests/vectors/zstd/golden-decompression/" + name;
+  if (!t_read_file(path, &c)) { t_ok(name + " read", false); return; }
+  var o: PressBuf;
+  t_eq(name + " rc", (int64)press_zstd_decompress(c.data, c.len, &o), 0);
+  t_eq(name + " len", o.len, want_len);
+  if (t_have("zstd")) {
+    t_sh("zstd -q -dc " + path + " > build/tmp/golden.out");
+    var w: PressBuf;
+    t_read_file("build/tmp/golden.out", &w);
+    t_ok(name + " same as zstd", w.len == o.len && (o.len == 0 || memcmp(w.data, o.data, o.len) == 0));
+    press_buf_free(&w);
+  }
+  press_buf_free(&c);
+  press_buf_free(&o);
+}
+
+fn decode_bad(name: string) {
+  var c: PressBuf;
+  if (!t_read_file("tests/vectors/zstd/golden-decompression-errors/" + name, &c)) { t_ok(name + " read", false); return; }
+  var o: PressBuf;
+  t_ok(name + " rejected", press_zstd_decompress(c.data, c.len, &o) < 0);
+  var d: PressZstdDec;
+  press_zstd_dec_init(&d);
+  var rc: int32 = press_zstd_dec_feed(&d, c.data, c.len, &o);
+  if (rc == 0) { rc = press_zstd_dec_finish(&d); }
+  t_ok(name + " rejected by stream", rc < 0);
+  press_zstd_dec_free(&d);
+  press_buf_free(&c);
+  press_buf_free(&o);
+}
+
+fn encode(name: string) {
+  var src: PressBuf;
+  if (!t_read_file("tests/vectors/zstd/golden-compression/" + name, &src)) { t_ok(name + " read", false); return; }
+  var lvs: int32[5] = [1, 3, 9, 19, 22];
+  for li in 0..5 {
+    var c: PressBuf;
+    var o: PressBuf;
+    t_eq(name + " compress", (int64)press_zstd_compress(src.data, src.len, lvs[li], &c), 0);
+    t_eq(name + " decompress", (int64)press_zstd_decompress(c.data, c.len, &o), 0);
+    t_ok(name + " same", o.len == src.len && (o.len == 0 || memcmp(o.data, src.data, o.len) == 0));
+    if (t_have("zstd")) {
+      t_write_file("build/tmp/golden.zst", c.data, c.len);
+      t_write_file("build/tmp/golden.in", src.data, src.len);
+      t_ok(name + " l{lvs[li]} zstd reads it", t_sh("zstd -q -dc build/tmp/golden.zst | cmp -s - build/tmp/golden.in"));
+    }
+    press_buf_free(&c);
+    press_buf_free(&o);
+  }
+  press_buf_free(&src);
+}
+
+fn main() -> int32 {
+  t_sh("mkdir -p build/tmp");
+  decode_ok("block-128k.zst", 131068);
+  decode_ok("empty-block.zst", 0);
+  decode_ok("rle-first-block.zst", 1048576);
+  decode_ok("zeroSeq_2B.zst", 13);
+  decode_bad("off0.bin.zst");
+  decode_bad("truncated_huff_state.zst");
+  decode_bad("zeroSeq_extraneous.zst");
+  encode("http");
+  encode("huffman-compressed-larger");
+  encode("large-literal-and-match-lengths");
+  encode("PR-3517-block-splitter-corruption-test");
+  return t_done("zstd golden files");
+}

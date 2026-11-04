@@ -89,6 +89,7 @@ the reference algorithms, with streaming states for the frame checksums.
 ## Testing
 
 - Round trips at every level and around block and window edges.
+- The Zstandard reference's golden files (`tests/vectors/zstd`).
 - Interop both ways with the gzip, zstd and lz4 tools, and with Python's
   zlib for every zlib strategy (default, filtered, Huffman only, RLE,
   fixed) and for flush points.

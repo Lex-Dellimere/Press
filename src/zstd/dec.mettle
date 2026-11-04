@@ -290,6 +290,12 @@ fn seq_header(d: PzsDec*, p: uint8*, n: int64, nseq: int64*) -> int64 {
     ns = (int64)p[1] + ((int64)p[2] << 8) + 0x7F00;
     at = 3;
   }
+  // Zero sequences (in any of the three forms) ends the block: nothing may follow.
+  if (ns == 0) {
+    if (at != n) { return (int64)PRESS_E_DATA; }
+    *nseq = 0;
+    return at;
+  }
   if (at >= n) { return (int64)PRESS_E_DATA; }
   var modes: int32 = (int32)p[at];
   at = at + 1;
