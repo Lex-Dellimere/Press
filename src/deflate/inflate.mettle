@@ -1,16 +1,4 @@
 // DEFLATE decoder (RFC 1951).
-//
-// The decoder keeps all of its state in a PdfInflate, so it can stop when the
-// input runs out and go on when more arrives. The one-shot functions and the
-// streaming decoder in stream.mettle both drive pdf_inflate_run.
-//
-// Speed comes from the same ideas as libdeflate: a 64-bit bit buffer that is
-// refilled 8 bytes at a time, decode tables whose entries hold everything
-// needed for a symbol (length base, extra bit count, flags), and a fast loop
-// that runs without any input or output checks while there is plenty of
-// both. Near the end of the input a careful loop takes over. It decodes one
-// symbol at a time and, if the input ran out in the middle of a symbol, puts
-// everything back as it was so the symbol can be decoded again later.
 
 import "std/mem";
 import "../core/status";
@@ -54,9 +42,6 @@ export struct PdfInflate {
   dd: uint32[402];
 }
 
-// The bit reader used outside the fast loop. Reading past the end of the
-// input adds zero bytes and counts them in virt; if any of those bits get
-// used, the input ran out (see pdf_over).
 struct PdfBits {
   p: uint8*;
   n: int64;
@@ -87,18 +72,15 @@ fn pdf_get(b: PdfBits*, k: int64) -> uint32 {
   return v;
 }
 
-// True when bits past the real end of input were used.
 fn pdf_over(b: PdfBits*) -> bool {
   return b->bl < b->virt * 8;
 }
 
-// Drops the zero bytes added past the end, once we know none were used.
 fn pdf_norm(b: PdfBits*) {
   b->bl = b->bl - b->virt * 8;
   b->virt = 0;
 }
 
-// Reads one codeword and returns its table entry.
 fn pdf_sym(b: PdfBits*, t: uint32*, tb: int64) -> uint32 {
   pdf_need(b, 15);
   var e: uint32 = t[(int64)(b->bb & (((uint64)1 << (uint64)tb) - 1))];
@@ -112,7 +94,6 @@ fn pdf_sym(b: PdfBits*, t: uint32*, tb: int64) -> uint32 {
   return e;
 }
 
-// Entry templates for each symbol (value, extra bits, flags; no length yet).
 fn pdf_make_ll_vals() -> uint32[288] {
   var t: uint32[288];
   for s in 0..256 { t[s] = ((uint32)s << 16) | PDF_F_LIT; }
@@ -140,10 +121,8 @@ fn pdf_make_pc_vals() -> uint32[19] {
 }
 const PDF_PC_VALS: uint32[19] = pdf_make_pc_vals();
 
-// Builds a decode table from code lengths (canonical Huffman). Returns 0, or
-// -1 when the lengths do not form a valid code. An incomplete code is
-// allowed only when `loose` is set and it is a single one-bit code, like
-// zlib.
+// Returns 0, or -1 when the lengths are not a valid code. An incomplete code
+// passes only with `loose`, and only as a single one-bit code (like zlib).
 fn pdf_build(t: uint32*, size: int64, tb: int64, lens: uint8*, nsym: int64, vals: uint32*, loose: bool) -> int32 {
   var count: int64[16];
   var remain: int64[16];
@@ -254,7 +233,6 @@ fn pdf_fixed() -> PdfFixed* {
   return &g_pdf_fixed;
 }
 
-// Reads a dynamic block header and builds its tables.
 fn pdf_dynamic(st: PdfInflate*, b: PdfBits*) -> int32 {
   var hlit: int64 = (int64)pdf_get(b, 5) + 257;
   var hdist: int64 = (int64)pdf_get(b, 5) + 1;
@@ -300,7 +278,6 @@ fn pdf_dynamic(st: PdfInflate*, b: PdfBits*) -> int32 {
   return PRESS_OK;
 }
 
-// Reads a block header. On running out of input everything is put back.
 fn pdf_block_header(st: PdfInflate*, b: PdfBits*) -> int32 {
   var c_ip: int64 = b->ip;
   var c_bb: uint64 = b->bb;
@@ -366,8 +343,8 @@ fn pdf_stored(st: PdfInflate*, b: PdfBits*, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-// Copies a match with a distance under 8. There are at least 272 bytes of
-// room, so 8-byte copies may run a little past the end.
+// Match copy for distances under 8. At least 272 bytes of room remain, so
+// 8-byte copies may run past the end.
 @noinline fn pdf_copy_short(w: uint8*, src: uint8*, dist: int64, len: int64) {
   if (dist == 1) {
     memset(w, (int32)*src, len);
@@ -382,12 +359,8 @@ fn pdf_stored(st: PdfInflate*, b: PdfBits*, out: PressBuf*) -> int32 {
   }
 }
 
-// The fast loop: runs while there are at least 8 input bytes and room for
-// the longest match. Returns PRESS_OK at the end of the block, PDF_SLOW when
-// it is time for the careful loop, or an error.
-//
-// It is written with few live values (pointers rather than base plus index,
-// one table pointer for both tables) so they all stay in registers.
+// The fast loop: runs while there are at least 8 input bytes and room for the
+// longest match.
 fn pdf_huff_fast(st: PdfInflate*, b: PdfBits*, out: PressBuf*, os: int64) -> int32 {
   if (b->virt != 0) { return PDF_SLOW; }
   var t: uint32* = &st->ll[0];          // the distance table follows at t + 2342
@@ -426,7 +399,6 @@ fn pdf_huff_fast(st: PdfInflate*, b: PdfBits*, out: PressBuf*, os: int64) -> int
       bl = bl - (uint64)(e & 31);
       *w = (uint8)(e >> 16);
       w = w + 1;
-      // A second literal fits in the bits we have.
       e = t[(int64)(bb & 2047)];
       if ((e & (PDF_F_LIT | PDF_F_SUB)) == PDF_F_LIT) {
         bb = bb >> (uint64)(e & 31);
@@ -479,7 +451,6 @@ fn pdf_huff_fast(st: PdfInflate*, b: PdfBits*, out: PressBuf*, os: int64) -> int
   return rc;
 }
 
-// The careful loop: one symbol, with every input and output check.
 fn pdf_huff_slow(st: PdfInflate*, b: PdfBits*, out: PressBuf*, os: int64) -> int32 {
   var c_ip: int64 = b->ip;
   var c_bb: uint64 = b->bb;
@@ -527,7 +498,6 @@ fn pdf_huff(st: PdfInflate*, b: PdfBits*, out: PressBuf*, os: int64) -> int32 {
   return PRESS_OK;
 }
 
-/// Resets a decoder to the start of a DEFLATE stream.
 export fn pdf_inflate_reset(st: PdfInflate*) {
   st->bitbuf = 0;
   st->bitsleft = 0;
@@ -536,11 +506,8 @@ export fn pdf_inflate_reset(st: PdfInflate*) {
   st->stored_left = 0;
 }
 
-/// Decodes from inp[0..n). Output is appended to out; matches may reach back
-/// to out->data[os]. *used gets the number of input bytes consumed. Returns
-/// PRESS_OK at the end of the stream (the unused bytes of the last byte's
-/// bits are dropped and the whole unused bytes are given back), PDF_MORE when
-/// all input was used and more is needed, or an error.
+/// Returns PRESS_OK at the end of the stream, PDF_MORE when all input was used
+/// and more is needed, or an error.
 export fn pdf_inflate_run(st: PdfInflate*, inp: uint8*, n: int64, used: int64*, out: PressBuf*, os: int64) -> int32 {
   var b: PdfBits;
   b.p = inp;
@@ -574,8 +541,8 @@ export fn pdf_inflate_run(st: PdfInflate*, inp: uint8*, n: int64, used: int64*, 
   return rc;
 }
 
-/// Decodes one raw DEFLATE stream from src[0..n), appending to out. *used
-/// gets the bytes the stream took (trailers start there).
+/// Decodes one raw DEFLATE stream from src[0..n), appending to out. *used gets
+/// the bytes the stream took (trailers start there).
 export fn pdf_inflate_once(src: uint8*, n: int64, out: PressBuf*, used: int64*) -> int32 {
   if (out == 0 || n < 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }
   var st: PdfInflate* = new PdfInflate;
@@ -589,8 +556,6 @@ export fn pdf_inflate_once(src: uint8*, n: int64, out: PressBuf*, used: int64*) 
   return rc;
 }
 
-/// Decompresses raw DEFLATE data (no zlib or gzip wrapper), appending the
-/// result to out. Bytes after the end of the stream are ignored.
 export fn press_deflate_decompress(src: uint8*, n: int64, out: PressBuf*) -> int32 {
   var used: int64 = 0;
   return pdf_inflate_once(src, n, out, &used);

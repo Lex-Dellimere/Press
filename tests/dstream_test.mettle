@@ -1,5 +1,4 @@
-// Streaming DEFLATE, zlib and gzip: any split of the input gives the same
-// result as one shot, flush points decode early, and limits hold.
+// Streaming DEFLATE, zlib and gzip: any split of the input matches one shot.
 import "press/press";
 import "press/deflate/inflate";
 import "press/deflate/deflate";
@@ -72,7 +71,6 @@ fn main() -> int32 {
       press_buf_free(&c);
     }
   }
-  // Byte-at-a-time decode of a gzip stream, and AUTO detection.
   var g: PressBuf;
   press_gzip_compress(b.data, 200000, 6, &g);
   var o3: PressBuf;
@@ -84,19 +82,16 @@ fn main() -> int32 {
   press_buf_clear(&o3);
   t_eq("auto zlib", (int64)dec_split(PRESS_FMT_AUTO, &z, &o3, false), 0);
   t_eq("auto zlib len", o3.len, 1000);
-  // A cut-short stream is reported by finish.
   press_buf_clear(&o3);
   var cut: PressBuf;
   press_buf_append(&cut, g.data, g.len - 3);
   t_eq("cut short", (int64)dec_split(PRESS_FMT_GZIP, &cut, &o3, false), (int64)PRESS_E_TRUNC);
-  // Output limits: one-shot and streaming both stop at the limit.
   var lim: PressBuf;
   press_buf_limit(&lim, 100000);
   t_eq("limit one-shot", (int64)press_gzip_decompress(g.data, g.len, &lim), (int64)PRESS_E_LIMIT);
   press_buf_free(&lim);
   press_buf_limit(&lim, 100000);
   t_eq("limit stream", (int64)dec_split(PRESS_FMT_GZIP, &g, &lim, false), (int64)PRESS_E_LIMIT);
-  // A flush makes everything so far decodable before the stream ends.
   var e: PressDeflateEnc;
   press_deflate_enc_init(&e, PRESS_FMT_GZIP, 6);
   var part: PressBuf;
@@ -109,7 +104,6 @@ fn main() -> int32 {
   t_eq("flush gives all", early.len, 5000);
   press_deflate_dec_free(&d);
   press_deflate_enc_free(&e);
-  // Streams made with the gzip tool, decoded in pieces.
   if (t_have("gzip")) {
     t_write_file("build/tmp/ds.bin", b.data, b.len);
     t_sh("gzip -9 -c build/tmp/ds.bin > build/tmp/ds.gz");
@@ -118,7 +112,6 @@ fn main() -> int32 {
     var o4: PressBuf;
     t_eq("gzip tool stream", (int64)dec_split(PRESS_FMT_GZIP, &gz, &o4, false), 0);
     t_eq("gzip tool len", o4.len, b.len);
-    // Our streamed gzip, read by the tool.
     var c2: PressBuf;
     enc_split(PRESS_FMT_GZIP, 5, b.data, b.len, &c2);
     t_write_file("build/tmp/ds2.gz", c2.data, c2.len);

@@ -1,10 +1,4 @@
 // xxHash: XXH32 (used by LZ4 frames) and XXH64 (used by zstd frames).
-//
-//   var h: uint32 = press_xxh32(p, n, 0);       // one shot, seed 0
-//   var s: PressXxh64;                          // streaming
-//   press_xxh64_init(&s, 0);
-//   press_xxh64_update(&s, p, n);
-//   var d: uint64 = press_xxh64_digest(&s);
 
 import "std/mem";
 import "../core/buf";
@@ -82,7 +76,6 @@ fn px64_tail(h0: uint64, p: uint8*, n: int64) -> uint64 {
   return h;
 }
 
-/// XXH32 of n bytes with the given seed.
 export fn press_xxh32(p: uint8*, n: int64, seed: uint32) -> uint32 {
   var h: uint32 = 0;
   var i: int64 = 0;
@@ -106,7 +99,6 @@ export fn press_xxh32(p: uint8*, n: int64, seed: uint32) -> uint32 {
   return px32_tail(h, p + i, n - i);
 }
 
-/// XXH64 of n bytes with the given seed.
 export fn press_xxh64(p: uint8*, n: int64, seed: uint64) -> uint64 {
   var h: uint64 = 0;
   var i: int64 = 0;
@@ -134,7 +126,7 @@ export fn press_xxh64(p: uint8*, n: int64, seed: uint64) -> uint64 {
   return px64_tail(h, p + i, n - i);
 }
 
-/// Streaming XXH32 state. Zero it or call press_xxh32_init before use.
+/// Zero it or call press_xxh32_init before use.
 export struct PressXxh32 {
   v1: uint32; v2: uint32; v3: uint32; v4: uint32;
   seed: uint32;
@@ -192,7 +184,7 @@ export fn press_xxh32_digest(s: PressXxh32*) -> uint32 {
   return px32_tail(h, &s->mem[0], s->used);
 }
 
-/// Streaming XXH64 state. Zero it or call press_xxh64_init before use.
+/// Zero it or call press_xxh64_init before use.
 export struct PressXxh64 {
   v1: uint64; v2: uint64; v3: uint64; v4: uint64;
   seed: uint64;

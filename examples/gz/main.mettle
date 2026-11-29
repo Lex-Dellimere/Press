@@ -1,9 +1,4 @@
-// gz: compress or decompress a file with gzip, reading it in 64 KiB pieces.
-//
-//   gz FILE           writes FILE.gz
-//   gz -d FILE.gz     writes FILE
-//
-// It shows the streaming API: memory use stays small whatever the file size.
+// gz FILE writes FILE.gz and gz -d FILE.gz writes FILE, in 64 KiB pieces.
 
 import "std/io";
 import "std/mem";

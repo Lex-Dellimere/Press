@@ -1,18 +1,4 @@
 // DEFLATE encoder (RFC 1951), levels 0 to 9.
-//
-//   level 0     stored blocks, no compression
-//   levels 1-3  greedy matching: take the first good match
-//   levels 4-9  lazy matching: before taking a match, check whether the next
-//               position has a longer one; higher levels search further
-//
-// Matches are found with hash chains over 4-byte prefixes. Each block's
-// symbols are counted as they are made; when a block is full the encoder
-// builds Huffman codes for it and writes whichever of a dynamic, fixed or
-// stored block is smallest.
-//
-// One PdfDeflate does both the one-shot functions (the input buffer is used
-// in place) and the streaming encoder (input is copied into a window that
-// slides along, keeping the last 32 KiB for matches).
 
 import "std/mem";
 import "../core/status";
@@ -58,7 +44,6 @@ fn pdf_level(level: int32) -> PdfLevel {
 export struct PdfDeflate {
   level: int32;
   lv: PdfLevel;
-  // The window: win[0 .. wlen) holds input; positions below pos are done.
   win: uint8*;
   wlen: int64;
   wcap: int64;
@@ -70,28 +55,23 @@ export struct PdfDeflate {
   prev: int32*;           // older position with the same hash, by pos & 32767
   h3: int32*;             // newest position for each 3-byte hash (lazy levels)
   cand3: int64;           // what h3 held for the position inserted last
-  // Lazy matching state carried across calls.
   has_prev: bool;
   prev_len: int64;
   prev_dist: int64;
-  // The current block.
   items: uint32*;         // literal byte, or (distance << 9) | length
   nitems: int64;
   llfreq: uint32[288];
   dfreq: uint32[32];
-  // Block splitting: counts of a few kinds of symbol, for the whole block
-  // so far (obs) and for the newest stretch (nobs).
   obs: uint32[10];
   nobs: uint32[10];
   nobs_total: int64;
   nnew_total: int64;
-  // Bits written but not yet a whole byte.
   bb: uint64;
   bc: int64;
 }
 
-/// Sets up an encoder. size_hint is the input size when known (0 if not);
-/// it picks a smaller hash table for small inputs.
+/// Sets up an encoder. size_hint is the input size when known (0 if not); it
+/// picks a smaller hash table for small inputs.
 export fn pdf_deflate_init(c: PdfDeflate*, level: int32, size_hint: int64) -> int32 {
   memset(c, 0, sizeof(PdfDeflate));
   if (level < 0 || level > 9) { return PRESS_E_ARG; }
@@ -133,10 +113,7 @@ export fn pdf_deflate_free(c: PdfDeflate*) {
   c->win = (uint8*)0;
 }
 
-// ---- bit output ----
-
-// Bits go into c->bb and are stored 8 bytes at a time. The caller reserves
-// room first, including 8 bytes of slack.
+// Callers reserve room first, including 8 bytes of slack.
 @inline fn pdf_put(c: PdfDeflate*, o: uint8*, op: int64*, v: uint64, n: int64) -> void {
   c->bb = c->bb | (v << (uint64)c->bc);
   c->bc = c->bc + n;
@@ -149,7 +126,6 @@ export fn pdf_deflate_free(c: PdfDeflate*) {
   }
 }
 
-// Writes the pending whole bytes and pads the last partial byte with zeros.
 fn pdf_align(c: PdfDeflate*, o: uint8*, op: int64*) {
   while (c->bc > 0) {
     o[*op] = (uint8)(c->bb & 255);
@@ -161,14 +137,11 @@ fn pdf_align(c: PdfDeflate*, o: uint8*, op: int64*) {
   c->bc = 0;
 }
 
-// ---- block output ----
-
 struct PdfCodes {
   lllen: uint8[288];
   llcode: uint16[288];
   dlen: uint8[32];
   dcode: uint16[32];
-  // The dynamic header: code-length symbols with their extra bits.
   pre: uint16[320];
   npre: int64;
   prelen: uint8[19];
@@ -184,7 +157,7 @@ fn pdf_pre_push(k: PdfCodes*, sym: int64, extra: int64, pf: uint32*) {
   pf[sym] = pf[sym] + 1;
 }
 
-// Builds the dynamic header for the current lengths. Returns its size in bits.
+// Returns the header size in bits.
 fn pdf_build_header(k: PdfCodes*) -> int64 {
   k->hlit = 286;
   while (k->hlit > 257 && k->lllen[k->hlit - 1] == 0) { k->hlit = k->hlit - 1; }
@@ -277,7 +250,6 @@ fn pdf_fixed_codes(k: PdfCodes*) {
   pdf_make_codes(&k->dlen[0], 32, &k->dcode[0]);
 }
 
-// Bits for the block's symbols under the given lengths (without header).
 fn pdf_data_bits(c: PdfDeflate*, lllen: uint8*, dlen: uint8*) -> int64 {
   var bits: int64 = 0;
   for s in 0..286 { bits = bits + (int64)c->llfreq[s] * (int64)lllen[s]; }
@@ -292,7 +264,6 @@ fn pdf_extra_bits(c: PdfDeflate*) -> int64 {
   return bits;
 }
 
-// Writes stored blocks for win[from .. to).
 fn pdf_write_stored(c: PdfDeflate*, from: int64, to: int64, last: bool, o: uint8*, op: int64*) {
   var p: int64 = from;
   var first: bool = true;
@@ -313,8 +284,6 @@ fn pdf_write_stored(c: PdfDeflate*, from: int64, to: int64, last: bool, o: uint8
   }
 }
 
-/// Ends the current block (input win[bstart .. pos)) and writes it as the
-/// smallest of dynamic, fixed or stored.
 export fn pdf_flush_block(c: PdfDeflate*, last: bool, out: PressBuf*) -> int32 {
   c->llfreq[256] = c->llfreq[256] + 1;
   var k: PdfCodes* = new PdfCodes;
@@ -371,8 +340,6 @@ export fn pdf_flush_block(c: PdfDeflate*, last: bool, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-/// Writes an empty stored block, so all output so far can be decoded
-/// (zlib's Z_SYNC_FLUSH).
 export fn pdf_sync_mark(c: PdfDeflate*, out: PressBuf*) -> int32 {
   var rc: int32 = press_buf_reserve(out, 32);
   if (rc != PRESS_OK) { return rc; }
@@ -383,8 +350,6 @@ export fn pdf_sync_mark(c: PdfDeflate*, out: PressBuf*) -> int32 {
   out->len = op + 4;
   return PRESS_OK;
 }
-
-// ---- matching ----
 
 @inline fn pdf_hash(w: uint8*, p: int64, hb: int64) -> int64 {
   return (int64)((press_rd32(w + p) * 0x9E3779B1) >> (uint32)(32 - hb));
@@ -415,8 +380,6 @@ export fn pdf_sync_mark(c: PdfDeflate*, out: PressBuf*) -> int32 {
 
 struct PdfMatch { len: int64; dist: int64; }
 
-// Searches the hash chain at p (already inserted) for a match longer than
-// best. Returns length 0 if none.
 fn pdf_find(c: PdfDeflate*, p: int64, best_in: int64, chain_in: int64) -> PdfMatch {
   var m: PdfMatch;
   m.len = 0;
@@ -447,7 +410,6 @@ fn pdf_find(c: PdfDeflate*, p: int64, best_in: int64, chain_in: int64) -> PdfMat
     }
     cur = (int64)c->prev[cur & PDF_WMASK];
   }
-  // No 4-byte match: try the newest position with the same first 3 bytes.
   if (m.len == 0 && best_in < 3 && c->h3 != 0) {
     var q: int64 = c->cand3;
     if (q >= 0 && p - q <= PDF_FAR3 && w[q] == w[p] && w[q + 1] == w[p + 1] && w[q + 2] == w[p + 2]) {
@@ -458,9 +420,8 @@ fn pdf_find(c: PdfDeflate*, p: int64, best_in: int64, chain_in: int64) -> PdfMat
   return m;
 }
 
-// Decides whether to end the block here: true when the newest 512 symbols
-// look different enough from the rest of the block that new Huffman codes
-// would pay for a new header.
+// True when the newest 512 symbols differ enough from the rest of the block
+// to pay for a new header.
 fn pdf_split_check(c: PdfDeflate*, p: int64) -> bool {
   var blen: int64 = p - c->bstart;
   var split: bool = false;
@@ -511,7 +472,6 @@ fn pdf_split_check(c: PdfDeflate*, p: int64) -> bool {
   c->dfreq[dc] = c->dfreq[dc] + 1;
 }
 
-// Greedy parse of win[pos .. end).
 fn pdf_greedy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
   var w: uint8* = c->win;
   var hlim: int64 = c->wlen - 3;   // last position with 4 bytes to hash
@@ -532,8 +492,6 @@ fn pdf_greedy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
     var m: PdfMatch = pdf_find(c, p, 0, chain);
     if (m.len >= PDF_MIN_MATCH) {
       pdf_match(c, m.len, m.dist);
-      // Insert a few positions inside short matches; long ones are skipped
-      // for speed.
       if (m.len <= 16) {
         var q: int64 = p + 1;
         var qe: int64 = p + m.len;
@@ -550,8 +508,6 @@ fn pdf_greedy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-// Lazy parse of win[pos .. end): a match is held back one step to see if
-// the next position does better.
 fn pdf_lazy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
   var w: uint8* = c->win;
   var hlim: int64 = c->wlen - 3;
@@ -576,7 +532,6 @@ fn pdf_lazy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
       }
     }
     if (c->has_prev && c->prev_len >= 3 && c->prev_len >= cur.len) {
-      // The held match wins: it started at p - 1.
       pdf_match(c, c->prev_len, c->prev_dist);
       var q: int64 = p + 1;
       var qe: int64 = p - 1 + c->prev_len;
@@ -597,7 +552,6 @@ fn pdf_lazy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-/// Compresses win[pos .. end). With `last`, also ends the stream.
 export fn pdf_deflate_work(c: PdfDeflate*, end: int64, last: bool, out: PressBuf*) -> int32 {
   var rc: int32 = PRESS_OK;
   if (c->level == 0) {
@@ -635,11 +589,8 @@ export fn pdf_deflate_work(c: PdfDeflate*, end: int64, last: bool, out: PressBuf
   return rc;
 }
 
-// ---- streaming input ----
-
 const PDF_WCAP: int64 = 262144;   // window buffer size; slides by multiples of 32 KiB
 
-/// Turns an initialised encoder into a streaming one with its own window.
 export fn pdf_deflate_stream(c: PdfDeflate*) -> int32 {
   c->win = (uint8*)malloc(PDF_WCAP);
   if (c->win == 0) { return PRESS_E_MEM; }
@@ -686,7 +637,6 @@ fn pdf_slide(c: PdfDeflate*, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-/// Adds input to a streaming encoder, compressing whenever the window fills.
 export fn pdf_deflate_feed(c: PdfDeflate*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   var i: int64 = 0;
   while (i < n) {
@@ -704,8 +654,6 @@ export fn pdf_deflate_feed(c: PdfDeflate*, p: uint8*, n: int64, out: PressBuf*) 
   return PRESS_OK;
 }
 
-/// Compresses everything buffered. With `last` the stream ends; without
-/// it, a sync mark follows so the output so far can be decoded.
 export fn pdf_deflate_drain(c: PdfDeflate*, last: bool, out: PressBuf*) -> int32 {
   var rc: int32 = pdf_deflate_work(c, c->wlen, last, out);
   if (rc != PRESS_OK || last) { return rc; }
@@ -720,7 +668,6 @@ export fn pdf_deflate_drain(c: PdfDeflate*, last: bool, out: PressBuf*) -> int32
   return pdf_sync_mark(c, out);
 }
 
-/// Compresses n bytes to raw DEFLATE (no wrapper), appending to out.
 /// Levels 0 (store) to 9 (smallest); -1 means the default, 6.
 export fn press_deflate_compress(src: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
   if (out == 0 || n < 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }

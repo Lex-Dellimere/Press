@@ -1,5 +1,4 @@
-// The DEFLATE encoder: round trips at every level, and output checked by the
-// gzip tool and Python's zlib.
+// DEFLATE encoder round trips and interop with gzip and Python's zlib.
 import "press/press";
 import "press/deflate/inflate";
 import "press/deflate/deflate";
@@ -45,10 +44,8 @@ fn main() -> int32 {
     println("level {lv}: {b.len} -> {c.len}");
     press_buf_free(&c);
   }
-  // Sizes near the block and window edges.
   var sizes: int64[8] = [2, 3, 4, 5, 257, 32768, 32769, 65536];
   for si in 0..8 { round("size {sizes[si]}", b.data + mark, sizes[si], 6); round("size {sizes[si]} l1", b.data + mark, sizes[si], 1); }
-  // Interop: gzip and Python must read what we write.
   if (t_have("gzip")) {
     t_write_file("build/tmp/def.bin", b.data, b.len);
     var lvs: int32[4] = [1, 4, 6, 9];

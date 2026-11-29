@@ -1,12 +1,9 @@
 // Adler-32 (the zlib checksum).
-//
-//   var a: uint32 = press_adler32(1, p, n);     // start value is 1
-//   a = press_adler32(a, more, m);
 
 const PRESS_ADLER_MOD: uint32 = 65521;
 const PRESS_ADLER_NMAX: int64 = 5552;   // most bytes before the sums can overflow 32 bits
 
-/// Adler-32 of n bytes at p, continuing from adler (pass 1 to start).
+/// Pass 1 as adler to start, or a previous result to continue.
 export fn press_adler32(adler: uint32, p: uint8*, n: int64) -> uint32 {
   var a: uint32 = adler & 65535;
   var b: uint32 = adler >> 16;
@@ -15,8 +12,6 @@ export fn press_adler32(adler: uint32, p: uint8*, n: int64) -> uint32 {
   while (i < n) {
     var e: int64 = n;
     if (e - i > PRESS_ADLER_NMAX) { e = i + PRESS_ADLER_NMAX; }
-    // 32 bytes at a time: b gains 32 copies of a, plus each byte weighted
-    // by how many sums it is part of.
     while (i + 32 <= e) {
       var s: uint32 = 0;
       var w: uint32 = 0;

@@ -1,27 +1,4 @@
 // LZ4 frame format (the .lz4 file format), one-shot and streaming.
-//
-//   One shot:
-//     press_lz4_compress(src, n, 1, &out);
-//     press_lz4_decompress(out.data, out.len, &back);
-//
-//   Streaming:
-//     var e: PressLz4Enc;
-//     press_lz4_enc_init(&e, 1);
-//     press_lz4_enc_feed(&e, p, n, &out);     // as often as you like
-//     press_lz4_enc_finish(&e, &out);
-//     press_lz4_enc_free(&e);
-//
-//     var d: PressLz4Dec;
-//     press_lz4_dec_init(&d);
-//     press_lz4_dec_feed(&d, p, n, &out);     // input may be cut anywhere
-//     press_lz4_dec_finish(&d);               // PRESS_OK only at a frame end
-//     press_lz4_dec_free(&d);
-//
-// The encoder writes independent blocks of up to 4 MiB with a content
-// checksum. The decoder takes anything the format allows: every block size,
-// linked or independent blocks, block checksums, a content size, stored
-// blocks, skippable frames, frames back to back and the legacy frame format.
-// Frames that need a dictionary give PRESS_E_UNSUPPORTED.
 
 import "std/mem";
 import "../core/status";
@@ -38,13 +15,12 @@ const PLZ_ENC_BLOCK: int64 = 4194304;      // streaming encoder block size
 const PLZ_LEGACY_BLOCK: int64 = 8388608;   // legacy frame block size
 const PLZ_WINDOW: int64 = 65536;
 
-// Header checksum: the second byte of the xxh32 of the descriptor.
 fn plz_hdr_check(desc: uint8*, n: int64) -> uint8 {
   return (uint8)((press_xxh32(desc, n, 0) >> 8) & 255);
 }
 
-// Writes magic, flags, block size code, optional content size and the
-// header checksum. size < 0 means "do not store a content size".
+// Writes magic, flags, block size code, optional content size and the header
+// checksum. size < 0 means "do not store a content size".
 fn plz_write_header(out: PressBuf*, bd_id: int32, size: int64) -> int32 {
   var h: uint8[16];
   var p: uint8* = &h[0];
@@ -74,16 +50,13 @@ fn plz_level(level: int32) -> int32 {
   return level;
 }
 
-/// Compresses n bytes into one LZ4 frame and appends it to out. Level 1 is
-/// fast, 2..12 search harder; 0 or less means 1.
+/// Level 1 is fast, 2..12 search harder; 0 or less means 1.
 export fn press_lz4_compress(src: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
   if (n < 0 || out == 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }
   var lv: int32 = plz_level(level);
-  // The smallest block size that holds the whole input, at most 4 MiB.
   var id: int32 = 4;
   var bsize: int64 = 65536;
   while (id < 7 && bsize < n) { id = id + 1; bsize = bsize * 4; }
-  // Make room for the whole frame at once (not a problem if the limit says no).
   press_buf_reserve(out, press_lz4_block_bound(n) + 24 * (n / bsize + 1) + 64);
   var rc: int32 = plz_write_header(out, id, n);
   var pos: int64 = 0;
@@ -97,17 +70,16 @@ export fn press_lz4_compress(src: uint8*, n: int64, level: int32, out: PressBuf*
   return plz_write_end(out, press_xxh32(src, n, 0));
 }
 
-/// Streaming encoder state. Call press_lz4_enc_init before use.
+/// Call press_lz4_enc_init before use.
 export struct PressLz4Enc {
   level: int32;
-  state: int32;     // 0 new, 1 header written, 2 finished
+  state: int32;     // 0 not started, 1 header written, 2 finished
   buf: uint8*;      // input waiting for a full block
   used: int64;
   cap: int64;
   sum: PressXxh32;
 }
 
-/// Starts a streaming encoder at the given level.
 export fn press_lz4_enc_init(e: PressLz4Enc*, level: int32) -> int32 {
   if (e == 0) { return PRESS_E_ARG; }
   memset(e, 0, sizeof(PressLz4Enc));
@@ -116,7 +88,6 @@ export fn press_lz4_enc_init(e: PressLz4Enc*, level: int32) -> int32 {
   return PRESS_OK;
 }
 
-/// Releases the encoder's memory.
 export fn press_lz4_enc_free(e: PressLz4Enc*) {
   if (e->buf != 0) { free(e->buf); }
   e->buf = (uint8*)0;
@@ -133,7 +104,6 @@ fn plz_enc_start(e: PressLz4Enc*, out: PressBuf*) -> int32 {
   return rc;
 }
 
-/// Adds n bytes of input. Finished blocks are appended to out.
 export fn press_lz4_enc_feed(e: PressLz4Enc*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (e == 0 || out == 0 || n < 0 || (p == 0 && n > 0)) { return PRESS_E_ARG; }
   var rc: int32 = plz_enc_start(e, out);
@@ -171,7 +141,6 @@ export fn press_lz4_enc_feed(e: PressLz4Enc*, p: uint8*, n: int64, out: PressBuf
   return PRESS_OK;
 }
 
-/// Writes the last block, the end mark and the content checksum.
 export fn press_lz4_enc_finish(e: PressLz4Enc*, out: PressBuf*) -> int32 {
   if (e == 0 || out == 0) { return PRESS_E_ARG; }
   var rc: int32 = plz_enc_start(e, out);
@@ -185,8 +154,6 @@ export fn press_lz4_enc_finish(e: PressLz4Enc*, out: PressBuf*) -> int32 {
   return plz_write_end(out, press_xxh32_digest(&e->sum));
 }
 
-// ---------------------------------------------------------------- decoder
-
 const PLZ_S_MAGIC: int32 = 0;     // wait for a 4-byte magic number
 const PLZ_S_HDR1: int32 = 1;      // flags and block size code
 const PLZ_S_HDR2: int32 = 2;      // content size, dictionary id, header checksum
@@ -199,7 +166,7 @@ const PLZ_S_LSIZE: int32 = 8;     // legacy frame: block size
 const PLZ_S_LDATA: int32 = 9;     // legacy frame: block bytes
 const PLZ_S_ERROR: int32 = 10;    // an earlier call failed
 
-/// Streaming decoder state. Call press_lz4_dec_init before use.
+/// Call press_lz4_dec_init before use.
 export struct PressLz4Dec {
   state: int32;
   direct: int32;      // 1: decode straight into the caller's buffer (one shot)
@@ -233,14 +200,12 @@ fn plz_dec_setup(d: PressLz4Dec*, direct: int32) {
   d->need = 4;
 }
 
-/// Starts a streaming decoder.
 export fn press_lz4_dec_init(d: PressLz4Dec*) -> int32 {
   if (d == 0) { return PRESS_E_ARG; }
   plz_dec_setup(d, 0);
   return PRESS_OK;
 }
 
-/// Releases the decoder's memory.
 export fn press_lz4_dec_free(d: PressLz4Dec*) {
   press_buf_free(&d->acc);
   press_buf_free(&d->win);
@@ -258,7 +223,6 @@ fn plz_frame_done(d: PressLz4Dec*) -> int32 {
   return PRESS_OK;
 }
 
-// Handles the header bytes after the magic: flags and block size code.
 fn plz_step_hdr1(d: PressLz4Dec*, b: uint8*) -> int32 {
   var flg: int32 = b[0];
   var bd: int32 = b[1];
@@ -306,7 +270,6 @@ fn plz_step_hdr2(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 
   return PRESS_OK;
 }
 
-// Decodes (or copies) one block's bytes and appends the result to out.
 fn plz_dec_block(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 {
   var before: int64 = out->len;
   var rc: int32 = PRESS_OK;
@@ -332,7 +295,6 @@ fn plz_dec_block(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 
     }
     if (rc == PRESS_OK) { rc = press_buf_append(out, w->data + h, w->len - h); }
     if (rc == PRESS_OK) {
-      // Keep the last 64 KiB as history for linked blocks.
       if (d->linked == 0) {
         w->len = 0;
       } else if (w->len > PLZ_WINDOW) {
@@ -349,7 +311,6 @@ fn plz_dec_block(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 
   return PRESS_OK;
 }
 
-// Runs one state step on `n` bytes at b.
 fn plz_step(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 {
   switch (d->state) {
     case 0: {
@@ -447,8 +408,6 @@ fn plz_step(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 {
   return PRESS_E_STATE;
 }
 
-/// Gives the decoder n more input bytes (split anywhere). Decoded bytes are
-/// appended to out.
 export fn press_lz4_dec_feed(d: PressLz4Dec*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (d == 0 || out == 0 || n < 0 || (p == 0 && n > 0)) { return PRESS_E_ARG; }
   if (d->state == PLZ_S_ERROR) { return d->err; }
@@ -491,8 +450,8 @@ export fn press_lz4_dec_feed(d: PressLz4Dec*, p: uint8*, n: int64, out: PressBuf
   return rc;
 }
 
-/// Ends the input. Returns PRESS_OK only when it stopped at the end of a
-/// frame, and PRESS_E_TRUNC when it stopped inside one (or had no frame).
+/// Returns PRESS_OK only when it stopped at the end of a frame, and
+/// PRESS_E_TRUNC when it stopped inside one (or had no frame).
 export fn press_lz4_dec_finish(d: PressLz4Dec*) -> int32 {
   if (d == 0) { return PRESS_E_ARG; }
   if (d->state == PLZ_S_ERROR) { return d->err; }
@@ -502,7 +461,6 @@ export fn press_lz4_dec_finish(d: PressLz4Dec*) -> int32 {
   return PRESS_E_TRUNC;
 }
 
-/// Decompresses every LZ4 frame in src and appends the bytes to out.
 /// Set out->limit first when the input is not trusted.
 export fn press_lz4_decompress(src: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (n < 0 || out == 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }

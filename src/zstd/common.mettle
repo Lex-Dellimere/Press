@@ -1,7 +1,4 @@
-// Shared pieces of the Zstandard code: format constants, the code tables
-// for literal lengths, match lengths and offsets, bit tricks, and the two
-// bit streams (a backward reader for decoding and a forward writer for
-// encoding).
+// Zstandard constants, code tables, bit tricks and the two bit streams.
 
 import "std/mem";
 import "../core/status";
@@ -66,18 +63,12 @@ const DB32: uint8[32] = [0, 9, 1, 10, 13, 21, 2, 29, 11, 14, 16, 18, 22, 25, 3, 
   return (int32)DB32[y >> 27];
 }
 
-/// Reads a little-endian 24-bit value.
 @inline export fn pzs_rd24(p: uint8*) -> uint32 {
   return (uint32)p[0] | ((uint32)p[1] << 8) | ((uint32)p[2] << 16);
 }
 
-// ---------------------------------------------------------------------------
-// Backward bit reader. Zstandard bit streams are written forward and read
-// from the last byte toward the first. The last byte holds a 1 bit that marks
-// where the data starts. `c` holds 64 bits loaded from p[i .. i+8] and `n`
-// counts the bits already used from its top. Reads past the start of the
-// stream return zero bits and push `n` above 64, which reload reports.
-// Every load stays inside p[0 .. len].
+// Backward bit reader. Zstandard bit streams are written forward and read from
+// the last byte toward the first. Every load stays inside p[0 .. len].
 
 export struct PzsBitR {
   c: uint64;
@@ -86,8 +77,7 @@ export struct PzsBitR {
   i: int64;
 }
 
-/// Starts a backward bit stream over p[0 .. len]. Fails on an empty stream
-/// or a last byte without the end marker.
+/// Fails on an empty stream or a last byte without the end marker.
 export fn pzs_br_init(r: PzsBitR*, p: uint8*, len: int64) -> int32 {
   if (len < 1) { return PRESS_E_DATA; }
   var last: uint32 = (uint32)p[len - 1];
@@ -122,9 +112,9 @@ export fn pzs_br_init(r: PzsBitR*, p: uint8*, len: int64) -> int32 {
   return v;
 }
 
-/// Refills the container. Returns 0 when more bytes remain before the
-/// stream start, 1 when the start was reached with bits left, 2 when every
-/// bit was used exactly, and 3 when reads went past the start.
+/// Returns 0 when more bytes remain before the stream start, 1 when the start
+/// was reached with bits left, 2 when every bit was used exactly, and 3 when
+/// reads went past the start.
 @inline export fn pzs_br_reload(r: PzsBitR*) -> int32 {
   if (r->n > 64) { return 3; }
   if (r->i >= 8) {
@@ -151,10 +141,8 @@ export fn pzs_br_init(r: PzsBitR*, p: uint8*, len: int64) -> int32 {
   return r->i == 0 && r->n == 64;
 }
 
-// ---------------------------------------------------------------------------
-// Forward bit writer. Bits go in at the bottom of `c`, and flush stores
-// eight bytes at a time. The writer never writes past `cap`: when the
-// buffer is full it sets `bad` and drops the bits.
+// Forward bit writer. The writer never writes past `cap`: when the buffer is
+// full it sets `bad` and drops the bits.
 
 export struct PzsBitW {
   c: uint64;
@@ -165,7 +153,6 @@ export struct PzsBitW {
   bad: bool;
 }
 
-/// Starts a bit writer over p[0 .. cap].
 export fn pzs_bw_init(w: PzsBitW*, p: uint8*, cap: int64) {
   w->c = 0;
   w->n = 0;
@@ -181,7 +168,6 @@ export fn pzs_bw_init(w: PzsBitW*, p: uint8*, cap: int64) {
   w->n = w->n + k;
 }
 
-/// Writes out the whole bytes held in the container.
 @inline export fn pzs_bw_flush(w: PzsBitW*) {
   if (w->pos + 8 > w->cap) { w->bad = true; w->n = w->n & 7; return; }
   press_wr64(w->p + w->pos, w->c);
@@ -191,8 +177,8 @@ export fn pzs_bw_init(w: PzsBitW*, p: uint8*, cap: int64) {
   w->n = w->n & 7;
 }
 
-/// Adds the end marker bit and returns the stream size in bytes, or -1 if
-/// the buffer was too small.
+/// Adds the end marker bit and returns the stream size in bytes, or -1 if the
+/// buffer was too small.
 export fn pzs_bw_close(w: PzsBitW*) -> int64 {
   pzs_bw_add(w, 1, 1);
   pzs_bw_flush(w);

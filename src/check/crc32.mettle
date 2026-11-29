@@ -1,11 +1,4 @@
 // CRC-32 (the gzip, zip and PNG checksum; reflected polynomial 0xEDB88320).
-//
-//   var c: uint32 = press_crc32(0, p, n);       // whole buffer
-//   c = press_crc32(c, more, m);                // continue with more data
-//
-// It reads 16 bytes per step with 16 lookup tables ("slicing by 16"). The
-// tables are built by the compiler, so there is no start-up cost and no
-// shared mutable state.
 
 import "../core/buf";
 
@@ -31,7 +24,7 @@ fn press_crc_make() -> uint32[4096] {
 
 const PRESS_CRC_T: uint32[4096] = press_crc_make();
 
-/// CRC-32 of n bytes at p, continuing from crc (pass 0 to start).
+/// Pass 0 as crc to start, or a previous result to continue.
 export fn press_crc32(crc: uint32, p: uint8*, n: int64) -> uint32 {
   var c: uint32 = ~crc;
   if (p == 0 || n <= 0) { return crc; }

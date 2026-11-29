@@ -75,7 +75,6 @@ fn all_same(p: uint8*, n: int64) -> bool {
   return true;
 }
 
-// Parses b[s .. end] into the sequence store with the level's strategy.
 fn parse_block(e: PzsEnc*, s: int64, end: int64) {
   e->nlit = 0;
   e->nseq = 0;
@@ -141,17 +140,12 @@ fn enc_direct(e: PzsEnc*, src: uint8*, n: int64, out: PressBuf*) -> int32 {
   return press_buf_put32(out, (uint32)press_xxh64(src, n, 0));
 }
 
-// ---------------------------------------------------------------------------
-// Streaming.
-
-/// Streaming encoder state. Set up with press_zstd_enc_init.
 export struct PressZstdEnc {
   e: PzsEnc*;
   err: int32;
   done: bool;
 }
 
-// Drops old history so more input fits; table entries move with it.
 fn slide(e: PzsEnc*) {
   var keep_from: int64 = e->pos - e->window;
   if (keep_from <= 0) { return; }
@@ -166,7 +160,6 @@ fn slide(e: PzsEnc*) {
   if (e->next_up < 0) { e->next_up = 0; }
 }
 
-/// Subtracts d from every table entry, clamping at zero.
 export fn pzs_rebase(t: uint32*, n: int64, d: uint32) {
   if (t == 0) { return; }
   for i in 0..n {
@@ -190,14 +183,13 @@ fn stream_new(z: PressZstdEnc*, level: int32, fcs: int64) -> int32 {
   return PRESS_OK;
 }
 
-/// Prepares a streaming encoder for the level (as press_zstd_compress).
-/// Free it with press_zstd_enc_free.
+/// Prepares a streaming encoder for the level (as press_zstd_compress). Free it
+/// with press_zstd_enc_free.
 export fn press_zstd_enc_init(z: PressZstdEnc*, level: int32) -> int32 {
   if (z == 0) { return PRESS_E_ARG; }
   return stream_new(z, level, -1);
 }
 
-/// Frees the encoder's memory.
 export fn press_zstd_enc_free(z: PressZstdEnc*) {
   if (z == 0) { return; }
   pzs_enc_delete(z->e);
@@ -229,7 +221,6 @@ fn feed(z: PressZstdEnc*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-/// Compresses n more bytes, appending any finished output to out.
 export fn press_zstd_enc_feed(z: PressZstdEnc*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (z == 0 || z->e == 0 || z->done) { return PRESS_E_STATE; }
   if (n < 0 || out == 0 || (p == 0 && n > 0)) { return PRESS_E_ARG; }
@@ -252,7 +243,6 @@ fn finish(z: PressZstdEnc*, out: PressBuf*) -> int32 {
   return press_buf_put32(out, (uint32)press_xxh64_digest(&e->xx));
 }
 
-/// Ends the frame: compresses what is left and writes the checksum.
 export fn press_zstd_enc_finish(z: PressZstdEnc*, out: PressBuf*) -> int32 {
   if (z == 0 || z->e == 0 || z->done) { return PRESS_E_STATE; }
   if (out == 0) { return PRESS_E_ARG; }
@@ -263,7 +253,6 @@ export fn press_zstd_enc_finish(z: PressZstdEnc*, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-/// One-shot compression of src[0 .. n] at the level, appended to out.
 export fn pzs_compress(src: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
   if (n < 0 || out == 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }
   var keep: int64 = out->len;

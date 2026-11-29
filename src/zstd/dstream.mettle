@@ -1,7 +1,4 @@
-// Streaming Zstandard decoder. Input may arrive split at any byte. The
-// decoder gathers whole units (frame header, block header, block, checksum),
-// decodes each block into its own history buffer and appends the new bytes
-// to the caller's output.
+// Streaming Zstandard decoder.
 
 import "std/mem";
 import "../core/status";
@@ -19,8 +16,8 @@ const ST_BHDR: int32 = 5;
 const ST_BLOCK: int32 = 6;
 const ST_CHECK: int32 = 7;
 
-/// Streaming decoder state. Set up with press_zstd_dec_init. The field
-/// window_max (bytes) may be changed after init; it defaults to 128 MiB.
+/// The field window_max (bytes) may be changed after init; it defaults to 128
+/// MiB.
 export struct PressZstdDec {
   d: PzsDec*;
   st: int32;
@@ -37,7 +34,7 @@ export struct PressZstdDec {
   window_max: int64;
 }
 
-/// Prepares a streaming decoder. Free it with press_zstd_dec_free.
+/// Free it with press_zstd_dec_free.
 export fn press_zstd_dec_init(z: PressZstdDec*) -> int32 {
   if (z == 0) { return PRESS_E_ARG; }
   memset(z, 0, sizeof(PressZstdDec));
@@ -49,7 +46,6 @@ export fn press_zstd_dec_init(z: PressZstdDec*) -> int32 {
   return PRESS_OK;
 }
 
-/// Frees the decoder's memory.
 export fn press_zstd_dec_free(z: PressZstdDec*) {
   if (z == 0) { return; }
   pzs_dec_delete(z->d);
@@ -58,7 +54,6 @@ export fn press_zstd_dec_free(z: PressZstdDec*) {
   press_buf_free(&z->win);
 }
 
-// Moves the decoded bytes win[from ..] to out and trims the history.
 fn deliver(z: PressZstdDec*, from: int64, out: PressBuf*) -> int32 {
   var nb: int64 = z->win.len - from;
   z->produced = z->produced + nb;
@@ -114,7 +109,6 @@ fn on_block(z: PressZstdDec*, u: uint8*, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-// Handles one complete unit u[0 .. z->need].
 fn step(z: PressZstdDec*, u: uint8*, out: PressBuf*) -> int32 {
   switch (z->st) {
     case 0: {
@@ -161,8 +155,7 @@ fn step(z: PressZstdDec*, u: uint8*, out: PressBuf*) -> int32 {
   return PRESS_OK;
 }
 
-/// Feeds n more input bytes and appends any output to out. Errors stick:
-/// after one, every later call returns it again.
+/// Errors stick: after one, every later call returns it again.
 export fn press_zstd_dec_feed(z: PressZstdDec*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (z == 0 || z->d == 0) { return PRESS_E_STATE; }
   if (n < 0 || out == 0 || (p == 0 && n > 0)) { return PRESS_E_ARG; }
@@ -200,8 +193,8 @@ export fn press_zstd_dec_feed(z: PressZstdDec*, p: uint8*, n: int64, out: PressB
   return PRESS_OK;
 }
 
-/// Ends the input. Returns PRESS_OK only if it ended exactly at the end of
-/// a frame, PRESS_E_TRUNC if a frame was cut short.
+/// Returns PRESS_OK only if it ended exactly at the end of a frame,
+/// PRESS_E_TRUNC if a frame was cut short.
 export fn press_zstd_dec_finish(z: PressZstdDec*) -> int32 {
   if (z == 0 || z->d == 0) { return PRESS_E_STATE; }
   if (z->err != PRESS_OK) { return z->err; }

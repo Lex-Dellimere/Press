@@ -1,14 +1,13 @@
-// Helpers shared by the LZ4 tests: data generators and a frame builder that
-// can switch on every optional frame feature.
+// Helpers for the LZ4 tests: data generators and a frame builder.
 
 import "press/press";
 import "press/lz4/lz4";
 import "std/mem";
 import "tutil";
 
-/// Allocates n bytes (plus slack) and fills them with test data.
-/// kind: 0 zeros, 1 random, 2 text-like, 3 short repeating pattern,
-/// 4 text with random stretches, 5 slowly changing bytes.
+/// Allocates n bytes (plus slack) and fills them with test data. kind: 0 zeros,
+/// 1 random, 2 text-like, 3 short repeating pattern, 4 text with random
+/// stretches, 5 slowly changing bytes.
 export fn tl_gen(kind: int32, n: int64, seed: uint64) -> uint8* {
   var p: uint8* = (uint8*)malloc(n + 16);
   memset(p, 0, n + 16);
@@ -50,10 +49,8 @@ export fn tl_gen(kind: int32, n: int64, seed: uint64) -> uint8* {
   return p;
 }
 
-/// Builds a frame by hand. flags: 1 linked blocks, 2 block checksums,
-/// 4 content size, 8 content checksum. id is the block size code (4..7).
-/// Blocks are compressed independently, which any decoder also accepts
-/// when the header says "linked".
+/// Builds a frame by hand. flags: 1 linked blocks, 2 block checksums, 4 content
+/// size, 8 content checksum. id is the block size code (4..7).
 export fn tl_build_frame(p: uint8*, n: int64, level: int32, id: int32, flags: int32, out: PressBuf*) -> int32 {
   var h: uint8[16];
   var q: uint8* = &h[0];

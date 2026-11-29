@@ -7,8 +7,8 @@ import "lz4util";
 import "std/mem";
 import "std/io";
 
-// Compress with the streaming encoder. mode 0: one feed, 1: byte by byte,
-// 2: random split points.
+// Compress with the streaming encoder. mode 0: one feed, 1: byte by byte, 2:
+// random split points.
 fn stream_enc(p: uint8*, n: int64, level: int32, mode: int32, out: PressBuf*) -> int32 {
   var e: PressLz4Enc;
   var rc: int32 = press_lz4_enc_init(&e, level);
@@ -104,7 +104,6 @@ fn test_sizes() {
       free(p);
     }
   }
-  // Level 0 and negative levels mean level 1; big levels mean 12.
   var q: uint8* = tl_gen(2, 5000, 9);
   check_frame("level 0", q, 5000, 0);
   check_frame("level -5", q, 5000, -5);
@@ -113,7 +112,6 @@ fn test_sizes() {
 }
 
 fn test_boundaries() {
-  // Block size boundaries of the one-shot encoder: 64 KiB, 256 KiB, 1 MiB, 4 MiB.
   var sizes: int64[8] = [262143, 262144, 262145, 1048575, 1048576, 1048577, 4194304, 4194305];
   for si in 0..8 {
     var n: int64 = sizes[si];
@@ -133,7 +131,6 @@ fn test_streams() {
     check_stream("stream n{n} L4", p, n, 4);
     free(p);
   }
-  // Larger than one 4 MiB streaming block.
   var big: int64 = 4194304 * 2 + 12345;
   var p2: uint8* = tl_gen(4, big, 4242);
   var a: PressBuf;
@@ -167,7 +164,6 @@ fn test_mixed_large() {
   free(p);
 }
 
-// Frame features built by hand: every combination of the optional flags.
 fn test_features() {
   var n: int64 = 300000;
   var p: uint8* = tl_gen(4, n, 555);
@@ -203,7 +199,6 @@ fn test_errors() {
   var p: uint8* = tl_gen(2, n, 11);
   var f: PressBuf;
   tl_build_frame(p, n, 1, 4, 15, &f);
-  // The empty input is not a frame; a cut-off frame is truncated.
   var e: PressBuf;
   dec_both(&e, PRESS_E_TRUNC, PRESS_E_TRUNC, "empty");
   for cut in 1..40 {
@@ -216,7 +211,6 @@ fn test_errors() {
   press_buf_append(&t2, f.data, f.len - 1);
   dec_both(&t2, PRESS_E_TRUNC, PRESS_E_TRUNC, "last byte cut");
   press_buf_free(&t2);
-  // Bad magic, content checksum, block checksum, content size, trailing junk.
   var bad: PressBuf;
   press_buf_append(&bad, f.data, f.len);
   bad.data[0] = 0x55;
@@ -237,7 +231,6 @@ fn test_errors() {
   press_buf_put32(&bad, 0xdeadbeef);
   dec_both(&bad, PRESS_E_DATA, PRESS_E_DATA, "trailing junk");
   press_buf_free(&bad);
-  // Dictionary id: header with the flag set (checksum fixed up).
   var dict: PressBuf;
   var h: uint8[16];
   var q: uint8* = &h[0];
@@ -250,13 +243,11 @@ fn test_errors() {
   press_buf_put32(&dict, 0);
   dec_both(&dict, PRESS_E_UNSUPPORTED, PRESS_E_UNSUPPORTED, "dictionary");
   press_buf_free(&dict);
-  // Wrong version bits and reserved bits.
   var v: PressBuf;
   press_buf_append(&v, f.data, f.len);
   v.data[4] = 0x24 | 0x08;
   dec_both(&v, PRESS_E_DATA, PRESS_E_DATA, "version 0");
   press_buf_free(&v);
-  // Content size too small / too large.
   var cs: PressBuf;
   tl_build_frame(p, n, 1, 4, 4, &cs);
   press_wr64(cs.data + 6, (uint64)(n + 1));
@@ -266,7 +257,6 @@ fn test_errors() {
   cs.data[14] = (uint8)((press_xxh32(cs.data + 4, 10, 0) >> 8) & 255);
   dec_both(&cs, PRESS_E_DATA, PRESS_E_DATA, "content size too small");
   press_buf_free(&cs);
-  // Block checksum mismatch.
   var bc: PressBuf;
   tl_build_frame(p, n, 1, 4, 2, &bc);
   bc.data[bc.len - 5] = bc.data[bc.len - 5] ^ 0x10;
@@ -303,7 +293,6 @@ fn test_limits() {
     if (want == PRESS_OK) { t_ok("block limit result", tl_same(&r3, p, n)); }
     press_buf_free(&r3);
   }
-  // Compression into a limited buffer.
   var c: PressBuf;
   press_buf_limit(&c, 20);
   t_eq("compress limit", press_lz4_compress(p, n, 1, &c), PRESS_E_LIMIT);
@@ -318,13 +307,11 @@ fn test_limits() {
   free(p);
 }
 
-// Frames back to back, skippable frames and the legacy format.
 fn test_multi() {
   var a: uint8* = tl_gen(2, 3000, 1);
   var b: uint8* = tl_gen(1, 500, 2);
   var f: PressBuf;
   var want: PressBuf;
-  // skippable, frame a, empty frame, skippable (size 0), frame b
   press_buf_put32(&f, 0x184D2A53);
   press_buf_put32(&f, 5);
   press_buf_append(&f, a, 5);
@@ -351,7 +338,6 @@ fn test_multi() {
   var cutskip: PressBuf;
   press_buf_append(&cutskip, only.data, only.len - 1);
   dec_both(&cutskip, PRESS_E_TRUNC, PRESS_E_TRUNC, "cut skippable");
-  // Legacy frame: magic, then blocks of (size, data), 8 MiB per block.
   var leg: PressBuf;
   var lw: PressBuf;
   press_buf_put32(&leg, 0x184C2102);
@@ -369,7 +355,6 @@ fn test_multi() {
   t_ok("legacy same", tl_same(&legr, want.data, want.len));
   t_eq("legacy stream", stream_dec(leg.data, leg.len, 1, &legr2), 0);
   t_ok("legacy stream same", tl_same(&legr2, want.data, want.len));
-  // A legacy frame followed by a normal frame.
   press_lz4_compress(a, 3000, 1, &leg);
   var legr3: PressBuf;
   t_eq("legacy then frame", press_lz4_decompress(leg.data, leg.len, &legr3), 0);
@@ -391,7 +376,6 @@ fn test_multi() {
   free(b);
 }
 
-// A frame with linked blocks whose second block points into the first.
 fn test_linked() {
   var h: uint8[16];
   var q: uint8* = &h[0];
@@ -401,11 +385,9 @@ fn test_linked() {
   q[6] = (uint8)((press_xxh32(q + 4, 2, 0) >> 8) & 255);
   var f: PressBuf;
   press_buf_append(&f, q, 7);
-  // block 1: stored 16 bytes
   var s1: string = "abcdefgh12345678";
   press_buf_put32(&f, 0x80000000 | 16);
   press_buf_append(&f, s1.chars, 16);
-  // block 2: literal "X", match of 8 bytes at offset 16, literal "Y"
   var b2: uint8[8] = [0x14, 88, 16, 0, 0x10, 89, 0, 0];
   press_buf_put32(&f, 6);
   press_buf_append(&f, &b2[0], 6);
@@ -417,8 +399,6 @@ fn test_linked() {
   t_ok("linked same", tl_same(&r, want.chars, (int64)want.length));
   t_eq("linked stream", stream_dec(f.data, f.len, 1, &r2), 0);
   t_ok("linked stream same", tl_same(&r2, want.chars, (int64)want.length));
-  // The same bytes with independent blocks must fail: the match reaches
-  // into the previous block.
   f.data[4] = 0x60;
   f.data[6] = (uint8)((press_xxh32(f.data + 4, 2, 0) >> 8) & 255);
   dec_both(&f, PRESS_E_DATA, PRESS_E_DATA, "independent reach back");
@@ -427,7 +407,6 @@ fn test_linked() {
   press_buf_free(&r2);
 }
 
-// Raw blocks that are wrong in the ways the decoder must catch.
 fn test_bad_blocks() {
   var out: PressBuf;
   var b1: uint8[4] = [0x00, 0, 0, 0];
@@ -453,7 +432,6 @@ fn test_bad_blocks() {
   press_buf_free(&r7);
   press_buf_free(&r8);
   press_buf_free(&out);
-  // A huge claimed length must fail fast, not allocate.
   var huge: uint8[16] = [0xf0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255];
   var r9: PressBuf;
   t_eq("huge literal run", press_lz4_block_decompress(&huge[0], 16, &r9, 100000000), PRESS_E_DATA);

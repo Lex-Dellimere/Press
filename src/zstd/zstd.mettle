@@ -1,9 +1,4 @@
-// Zstandard (RFC 8878) for Press: one-shot and streaming compression and
-// decompression. Dictionaries are not supported.
-//
-//   var out: PressBuf;
-//   press_zstd_compress(p, n, 3, &out);        // level 1..19, 0 = 3
-//   press_zstd_decompress(q, m, &out2);
+// Zstandard (RFC 8878), one-shot and streaming. Dictionaries are not supported.
 
 import "../core/status";
 import "../core/buf";
@@ -27,9 +22,7 @@ export fn press_zstd_decompress_ex(src: uint8*, n: int64, out: PressBuf*, window
 }
 
 /// Compresses src[0 .. n] as one frame at the level and appends it to out.
-/// Levels run 1 (fastest) to 19 (smallest; 20 to 22 use bigger windows).
-/// Level 0 means 3 and negative levels mean 1. The frame records the
-/// content size and an XXH64 checksum.
+/// Level 0 means 3 and negative levels mean 1.
 export fn press_zstd_compress(src: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
   return pzs_compress(src, n, level, out);
 }

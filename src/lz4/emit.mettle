@@ -1,4 +1,4 @@
-// Pieces shared by the LZ4 block compressors: match counting and sequence output.
+// Match counting and sequence output shared by the LZ4 block compressors.
 
 import "std/mem";
 import "../core/buf";
@@ -17,14 +17,12 @@ fn plz_make_ctz() -> uint8[64] {
 
 const PLZ_CTZ: uint8[64] = plz_make_ctz();
 
-/// Index of the first differing byte given the xor of two words (x != 0).
 @inline export fn plz_diff_byte(x: uint64) -> int64 {
   var low: uint64 = x & (~x + 1);
   var t: uint8* = &PLZ_CTZ[0];
   return (int64)t[(low * PLZ_DEBRUIJN) >> 58];
 }
 
-/// Number of equal bytes at p and q, looking at no more than maxn bytes.
 @inline export fn plz_count(p: uint8*, q: uint8*, maxn: int64) -> int64 {
   var i: int64 = 0;
   while (i + 8 <= maxn) {
@@ -36,9 +34,8 @@ const PLZ_CTZ: uint8[64] = plz_make_ctz();
   return i;
 }
 
-/// Writes one sequence (literals, then a match). Returns the new output
-/// position. It may write up to 7 bytes past the literals (wild copy), which
-/// the block bound leaves room for. mlen counts all match bytes (at least 4).
+/// May write up to 7 bytes past the literals; the block bound leaves room.
+/// mlen counts all match bytes (at least 4).
 @inline export fn plz_emit(dst: uint8*, op0: int64, src: uint8*, lit: int64, litlen: int64, offset: int64, mlen: int64) -> int64 {
   var op: int64 = op0;
   var tpos: int64 = op;
@@ -75,7 +72,6 @@ const PLZ_CTZ: uint8[64] = plz_make_ctz();
   return op;
 }
 
-/// Writes the final literal-only sequence. Returns the new output position.
 export fn plz_emit_last(dst: uint8*, op0: int64, src: uint8*, start: int64, n: int64) -> int64 {
   var op: int64 = op0;
   var litlen: int64 = n - start;
@@ -93,4 +89,3 @@ export fn plz_emit_last(dst: uint8*, op0: int64, src: uint8*, start: int64, n: i
   if (litlen > 0) { memcpy(dst + op, src + start, litlen); }
   return op + litlen;
 }
-

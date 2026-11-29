@@ -1,7 +1,3 @@
-// mbuild.mettle: the project file for Press. `mbuild help` lists its commands.
-//
-// Layout: src/press.mettle is the facade; modules sit in src/<area>/.
-// Tests: tests/<name>_test.mettle, run with `mbuild test` and `mbuild test -r`.
 import "mbuild/api";
 
 fn project() {

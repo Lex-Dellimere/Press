@@ -1,5 +1,4 @@
-// Finite State Entropy (tANS) tables for Zstandard: reading and writing
-// table descriptions, building decode and encode tables, and cost guesses.
+// Finite State Entropy (tANS) tables for Zstandard.
 
 import "std/mem";
 import "std/math" as m;
@@ -7,9 +6,8 @@ import "../core/status";
 import "../core/buf";
 import "common";
 
-/// One decode table cell. For sequence tables `base` and `extra` give the
-/// value baseline and its extra bit count. For plain tables `base` is the
-/// symbol.
+/// For sequence tables `base` and `extra` give the value baseline and its extra
+/// bit count.
 export struct PzsSeqD {
   base: uint32;
   nbits: uint8;
@@ -17,7 +15,6 @@ export struct PzsSeqD {
   next: uint16;
 }
 
-// Table kinds for pzs_fse_build_dt.
 export const PZS_K_PLAIN: int32 = 0;
 export const PZS_K_LL: int32 = 1;
 export const PZS_K_ML: int32 = 2;
@@ -34,7 +31,7 @@ fn nc_bits(p: uint8*, n: int64, pos: int64, k: int64) -> uint32 {
 }
 
 /// Reads an FSE table description from p[0 .. n] into norm[0 .. maxSym].
-/// Sets *log_out. Returns the bytes used, or a negative status.
+/// Returns the bytes used, or a negative status.
 export fn pzs_fse_read_ncount(p: uint8*, n: int64, norm: int16*, maxSym: int32, maxLog: int32, log_out: int32*) -> int64 {
   if (n < 1) { return (int64)PRESS_E_DATA; }
   var log: int32 = (int32)nc_bits(p, n, 0, 4) + 5;
@@ -85,8 +82,8 @@ export fn pzs_fse_read_ncount(p: uint8*, n: int64, norm: int16*, maxSym: int32, 
   return used;
 }
 
-// Spreads the symbols over a table of 1 << log cells. Returns false when
-// the counts do not fill the table exactly.
+// Spreads the symbols over a table of 1 << log cells. Returns false when the
+// counts do not fill the table exactly.
 fn spread(syms: uint8*, norm: int16*, nsym: int32, log: int32) -> bool {
   var size: int32 = 1 << log;
   var high: int32 = size - 1;
@@ -107,8 +104,8 @@ fn spread(syms: uint8*, norm: int16*, nsym: int32, log: int32) -> bool {
   return pos == 0;
 }
 
-/// Builds a decode table from normalized counts. `kind` says how to fill
-/// base and extra (PZS_K_PLAIN, PZS_K_LL, PZS_K_ML or PZS_K_OF).
+/// `kind` says how to fill base and extra (PZS_K_PLAIN, PZS_K_LL, PZS_K_ML or
+/// PZS_K_OF).
 export fn pzs_fse_build_dt(dt: PzsSeqD*, norm: int16*, nsym: int32, log: int32, kind: int32) -> int32 {
   var syms: uint8[512];
   var next: uint16[64];
@@ -129,7 +126,6 @@ export fn pzs_fse_build_dt(dt: PzsSeqD*, norm: int16*, nsym: int32, log: int32, 
   return PRESS_OK;
 }
 
-/// Sets base and extra of one decode cell for symbol s.
 export fn pzs_fill_cell(c: PzsSeqD*, s: int32, kind: int32) {
   switch (kind) {
     case 1: { c->base = PZS_LL_BASE[s]; c->extra = PZS_LL_BITS[s]; }
@@ -139,17 +135,12 @@ export fn pzs_fill_cell(c: PzsSeqD*, s: int32, kind: int32) {
   }
 }
 
-/// Fills a one-cell table that always gives symbol s (RLE mode).
 export fn pzs_fse_rle_dt(dt: PzsSeqD*, s: int32, kind: int32) {
   dt[0].nbits = 0;
   dt[0].next = 0;
   pzs_fill_cell(&dt[0], s, kind);
 }
 
-// ---------------------------------------------------------------------------
-// Encoding side.
-
-/// An FSE encode table plus the normalized counts it came from.
 export struct PzsFseC {
   log: int32;
   nsym: int32;
@@ -159,7 +150,6 @@ export struct PzsFseC {
   norm: int16[64];
 }
 
-/// Builds an encode table from normalized counts (nsym <= 64, log <= 9).
 export fn pzs_fse_build_ct(ct: PzsFseC*, norm: int16*, nsym: int32, log: int32) {
   var syms: uint8[512];
   var cumul: int32[65];
@@ -199,14 +189,12 @@ export fn pzs_fse_build_ct(ct: PzsFseC*, norm: int16*, nsym: int32, log: int32) 
   }
 }
 
-/// The first state for an encode run that ends with symbol s.
 @inline export fn pzs_fse_init_state(ct: PzsFseC*, s: int32) -> uint32 {
   var nbOut: uint32 = (ct->dnb[s] + (uint32)32768) >> 16;
   var value: uint32 = (nbOut << 16) - ct->dnb[s];
   return (uint32)ct->st[(int32)(value >> nbOut) + ct->dfs[s]];
 }
 
-/// Encodes symbol s: writes the low bits of the state and moves on.
 @inline export fn pzs_fse_encode(w: PzsBitW*, ct: PzsFseC*, state: uint32*, s: int32) {
   var st: uint32 = *state;
   var nb: uint32 = (st + ct->dnb[s]) >> 16;
@@ -214,7 +202,6 @@ export fn pzs_fse_build_ct(ct: PzsFseC*, norm: int16*, nsym: int32, log: int32) 
   *state = (uint32)ct->st[(int32)(st >> nb) + ct->dfs[s]];
 }
 
-/// A table log that suits n symbols drawn from an alphabet of nsym.
 export fn pzs_fse_pick_log(maxLog: int32, n: int64, nsym: int32) -> int32 {
   var log: int32 = maxLog;
   var srcBits: int32 = pzs_hb32((uint32)(n - 1)) - 2;
@@ -229,8 +216,8 @@ export fn pzs_fse_pick_log(maxLog: int32, n: int64, nsym: int32) -> int32 {
   return log;
 }
 
-/// Turns counts into normalized counts that sum to 1 << log. Every used
-/// symbol gets at least 1. Needs total > 0 and at most 1 << log used symbols.
+/// Turns counts into normalized counts that sum to 1 << log. Every used symbol
+/// gets at least 1. Needs total > 0 and at most 1 << log used symbols.
 export fn pzs_fse_normalize(norm: int16*, count: uint32*, nsym: int32, total: int64, log: int32) {
   var size: int64 = (int64)1 << (int64)log;
   var sum: int64 = 0;
@@ -242,7 +229,6 @@ export fn pzs_fse_normalize(norm: int16*, count: uint32*, nsym: int32, total: in
     norm[s] = (int16)v;
     sum = sum + v;
   }
-  // Hand out or take back slots where it costs the fewest bits.
   while (sum < size) {
     var best: int32 = -1;
     var bg: float64 = -1.0;
@@ -267,8 +253,8 @@ export fn pzs_fse_normalize(norm: int16*, count: uint32*, nsym: int32, total: in
   }
 }
 
-/// Writes a table description for norm[0 .. nsym] into p. Returns bytes
-/// written (p needs room for 8 + nsym * 2 bytes).
+/// Writes a table description for norm[0 .. nsym] into p. Returns bytes written
+/// (p needs room for 8 + nsym * 2 bytes).
 export fn pzs_fse_write_ncount(p: uint8*, norm: int16*, nsym: int32, log: int32) -> int64 {
   var bits: uint64 = (uint64)(log - 5);
   var nbits: int64 = 4;
@@ -314,7 +300,6 @@ export fn pzs_fse_write_ncount(p: uint8*, norm: int16*, nsym: int32, log: int32)
   return out;
 }
 
-// ---------------------------------------------------------------------------
 // Cost guesses in 1/256 bit units.
 
 var g_log2: uint32* = (uint32*)0;
@@ -334,8 +319,8 @@ export fn pzs_log2_256(x: uint64) -> int64 {
   return (int64)g_log2[y] + h * 256;
 }
 
-/// Bits (times 256) to code count[] with the given normalized counts, or
-/// -1 when a used symbol has no slot.
+/// Bits (times 256) to code count[] with the given normalized counts, or -1
+/// when a used symbol has no slot.
 export fn pzs_fse_cost(count: uint32*, nsym: int32, norm: int16*, nnorm: int32, log: int32) -> int64 {
   var cost: int64 = 0;
   var base: int64 = (int64)log * 256;

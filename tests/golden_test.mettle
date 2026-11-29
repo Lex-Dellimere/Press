@@ -1,6 +1,4 @@
-// The Zstandard reference's golden files (tests/vectors/zstd): frames that
-// must decode, frames that must be rejected, and inputs that once broke
-// encoders.
+// The Zstandard reference's golden files in tests/vectors/zstd.
 import "press/press";
 import "tutil";
 import "std/mem";

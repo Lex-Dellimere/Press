@@ -1,5 +1,4 @@
-// Status codes. Every Press function that can fail returns one of these.
-// PRESS_OK is zero and every error is negative, so `rc < 0` means failure.
+// Status codes. PRESS_OK is zero and every error is negative.
 
 import "std/mem";
 
@@ -13,10 +12,9 @@ export const PRESS_E_MEM: int32 = -6;         // out of memory
 export const PRESS_E_UNSUPPORTED: int32 = -7; // valid data that needs a feature Press lacks (a zstd dictionary)
 export const PRESS_E_STATE: int32 = -8;       // a stream call made in the wrong order
 
-// Streaming decoders return this from finish when the input ends too early.
-// It is the same value as PRESS_E_TRUNC.
+// Streaming decoders return this from finish when the input ends too early. It
+// is the same value as PRESS_E_TRUNC.
 
-/// A short English message for a status code.
 export fn press_error_text(rc: int32) -> string {
   switch (rc) {
     case 0: { return "ok"; }

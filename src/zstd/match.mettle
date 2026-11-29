@@ -1,10 +1,4 @@
-// Match finders. Each one parses the block b[s .. end] into sequences in
-// the context's store. Matches never start before `low` (the window start)
-// and never run past `end`.
-//
-//   fast:  one hash table, skips ahead faster in data that does not match
-//   dfast: a long (8 byte) and a short hash table
-//   lazy:  hash chains with greedy, lazy or two-step lazy choice
+// Match finders. Matches never start before `low` and never pass `end`.
 
 import "std/mem";
 import "../core/buf";
@@ -22,8 +16,6 @@ import "ectx";
   return rr > 0 && ip - rr >= low && press_rd32(e->b + ip) == press_rd32(e->b + ip - rr);
 }
 
-// After a match ends at ip, takes any matches at the second repeat offset.
-// Returns the new ip (also the new anchor).
 fn imm_rep(e: PzsEnc*, ip0: int64, ilimit: int64, end: int64, low: int64) -> int64 {
   var ip: int64 = ip0;
   // The test sits in the loop header: a release-build bug drops a
@@ -149,7 +141,6 @@ export fn pzs_dfast(e: PzsEnc*, s: int64, end: int64) {
   pzs_store_last(e, anchor, end);
 }
 
-/// Adds positions next_up .. target-1 to the hash chains.
 @inline export fn pzs_chain_insert(e: PzsEnc*, target: int64) {
   var b: uint8* = e->b;
   var i: int64 = e->next_up;
@@ -163,8 +154,7 @@ export fn pzs_dfast(e: PzsEnc*, s: int64, end: int64) {
   if (target > e->next_up) { e->next_up = target; }
 }
 
-/// Finds the longest match at ip on the hash chain. Sets *off and returns
-/// the length (0 when shorter than 4).
+/// Sets *off and returns the length (0 when shorter than 4).
 export fn pzs_chain_search(e: PzsEnc*, ip: int64, end: int64, low: int64, off: int64*) -> int64 {
   pzs_chain_insert(e, ip + 1);
   var b: uint8* = e->b;
@@ -195,8 +185,6 @@ export fn pzs_chain_search(e: PzsEnc*, ip: int64, end: int64, low: int64, off: i
   return best;
 }
 
-/// Hash chain parser with lazy matching. depth 0 is greedy, 1 checks the
-/// next position, 2 checks the next two.
 export fn pzs_lazy(e: PzsEnc*, s: int64, end: int64, depth: int32) {
   var b: uint8* = e->b;
   var low: int64 = lowest(e, end);

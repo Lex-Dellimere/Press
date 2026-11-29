@@ -1,5 +1,4 @@
-// LZ4 decoders must survive corrupt, cut and random input: they return an
-// error or valid output and never read or write out of bounds.
+// LZ4 decoders on corrupt, cut and random input: no out of bounds access.
 
 import "press/press";
 import "press/lz4/lz4";
@@ -31,7 +30,6 @@ fn build_corpus() {
     press_lz4_compress(p, sizes[i], lv, &f);
     add_corpus(f.data, f.len);
     press_buf_free(&f);
-    // Same data with every optional frame feature.
     var g: PressBuf;
     tl_build_frame(p, sizes[i], lv, 4, 1 | 2 | 4 | 8, &g);
     add_corpus(g.data, g.len);
@@ -42,7 +40,6 @@ fn build_corpus() {
     press_buf_free(&h);
     free(p);
   }
-  // A streaming-encoder frame, and a legacy frame.
   var q: uint8* = tl_gen(4, 20000, 99);
   var e: PressLz4Enc;
   var s: PressBuf;
@@ -64,14 +61,12 @@ fn build_corpus() {
   free(q);
 }
 
-// Returns a mutated copy of the first n bytes of src in a new buffer.
 fn mutate(src: uint8*, n: int64, out: PressBuf*) {
   press_buf_append(out, src, n);
   var kind: uint64 = t_rand() % 8;
   var cnt: int64 = 1 + (int64)(t_rand() % 4);
   if (n == 0) { return; }
   if (kind <= 2) {
-    // flip a few bytes, half of them near the start (the header)
     for k in 0..cnt {
       var pos: int64 = (int64)(t_rand() % (uint64)n);
       if ((t_rand() & 1) == 0 && n > 24) { pos = (int64)(t_rand() % 24); }
@@ -80,27 +75,27 @@ fn mutate(src: uint8*, n: int64, out: PressBuf*) {
   } else if (kind == 3) {
     out->len = (int64)(t_rand() % (uint64)n);               // cut
   } else if (kind == 4) {
-    var a: int64 = (int64)(t_rand() % (uint64)n);            // delete a range
+    var a: int64 = (int64)(t_rand() % (uint64)n);
     var b: int64 = a + (int64)(t_rand() % 40);
     if (b > n) { b = n; }
     memmove(out->data + a, out->data + b, n - b);
     out->len = n - (b - a);
   } else if (kind == 5) {
-    var a2: int64 = (int64)(t_rand() % (uint64)n);           // overwrite with 0xFF or 0
+    var a2: int64 = (int64)(t_rand() % (uint64)n);
     var v: uint8 = 255;
     if ((t_rand() & 1) == 0) { v = 0; }
     var b2: int64 = a2 + 1 + (int64)(t_rand() % 20);
     if (b2 > n) { b2 = n; }
     memset(out->data + a2, v, b2 - a2);
   } else if (kind == 6) {
-    var a3: int64 = (int64)(t_rand() % (uint64)n);           // insert random bytes
+    var a3: int64 = (int64)(t_rand() % (uint64)n);
     for k in 0..cnt {
       press_buf_push(out, (uint8)(t_rand() >> 40));
     }
     memmove(out->data + a3 + cnt, out->data + a3, n - a3);
     for k in 0..cnt { out->data[a3 + k] = (uint8)(t_rand() >> 36); }
   } else {
-    var a4: int64 = (int64)(t_rand() % (uint64)n);           // one bit flip
+    var a4: int64 = (int64)(t_rand() % (uint64)n);
     out->data[a4] = out->data[a4] ^ (uint8)(1 << (uint64)(t_rand() % 8));
   }
 }
@@ -134,7 +129,6 @@ fn check_input(p: uint8*, n: int64) {
   if (rc1 == 0 && rc2 == 0) { t_ok("one-shot and stream give the same bytes", a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, a.len) == 0)); }
   press_buf_free(&a);
   press_buf_free(&b);
-  // The same bytes as a raw block.
   var c: PressBuf;
   press_buf_limit(&c, FZ_LIMIT);
   var rc3: int32 = press_lz4_block_decompress(p, n, &c, FZ_LIMIT);
@@ -143,8 +137,7 @@ fn check_input(p: uint8*, n: int64) {
   press_buf_free(&c);
 }
 
-// Decodes with the input and the output both ending at an inaccessible
-// page. The output buffer cannot grow, so the decoder must stop at its limit.
+// Input and output end at an inaccessible page; the output cannot grow.
 fn guarded_decode(p: uint8*, n: int64, cap0: int64, mode: int32) {
   var cap: int64 = cap0;
   if (cap < 1) { cap = 1; }     // a limit of 0 would mean "no limit"
@@ -162,7 +155,6 @@ fn guarded_decode(p: uint8*, n: int64, cap0: int64, mode: int32) {
   } else if (mode == 1) {
     rc = press_lz4_block_decompress(inp, n, &b, cap);
   } else {
-    // Stream: every piece sits in its own guarded buffer.
     var d: PressLz4Dec;
     press_lz4_dec_init(&d);
     var pos: int64 = 0;
@@ -208,7 +200,6 @@ fn fuzz_frames() {
 }
 
 fn fuzz_blocks() {
-  // Mutated raw blocks, decoded as blocks with a tight max_out.
   var p: uint8* = tl_gen(4, 60000, 8);
   var blk: PressBuf[2];
   press_lz4_block_compress(p, 60000, 1, &blk[0]);

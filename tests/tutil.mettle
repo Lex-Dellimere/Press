@@ -61,8 +61,6 @@ export fn t_done(what: string) -> int32 {
   return 0;
 }
 
-// File helpers for the tests that talk to the real command-line tools.
-
 export fn t_write_file(path: string, p: uint8*, n: int64) -> bool {
   var fp: cstring = fopen(cstr(path, &malloc), "wb");
   if (fp == 0) { return false; }
@@ -72,7 +70,7 @@ export fn t_write_file(path: string, p: uint8*, n: int64) -> bool {
   return w == n;
 }
 
-// Reads a whole file into b (appending). Returns false if it cannot be opened.
+// Returns false if it cannot be opened.
 export fn t_read_file(path: string, b: PressBuf*) -> bool {
   var fp: cstring = fopen(cstr(path, &malloc), "rb");
   if (fp == 0) { return false; }
@@ -86,18 +84,14 @@ export fn t_read_file(path: string, b: PressBuf*) -> bool {
   return true;
 }
 
-// Runs a shell command; true when it exits with status 0.
 export fn t_sh(cmd: string) -> bool {
   return system(cstr(cmd, &malloc)) == 0;
 }
 
-// True when a command-line tool is on PATH.
 export fn t_have(tool: string) -> bool {
   return t_sh("command -v " + tool + " >/dev/null 2>&1");
 }
 
-// Test data that looks a bit like text: words from a small list, with
-// punctuation and line breaks, so it compresses like real documents.
 export fn t_text(b: PressBuf*, n: int64) {
   var words: string = "the of and to in is that for it as was with be by on not he this are or his from at which but have an they you were her all she there would their we him been has when who will more no if out so said what up its about into than them can only other new some could time these two may then do first any my now such like our over man me even most made after also did many before must through back years where much your way well down should because each just those people how too little state good very make world still own see men work long get here between both life being under never day same another know while last might us great old year off come since against go came right used take three";
   press_buf_reserve(b, n);
@@ -117,7 +111,6 @@ export fn t_text(b: PressBuf*, n: int64) {
   var end: int64 = b->len + n;
   while (b->len < end) {
     var r: uint64 = t_rand();
-    // Zipf-like: small indexes are much more common.
     var w: int64 = (int64)((r & 255) * ((r >> 8) & 255) * (uint64)nw >> 16);
     for k in 0..lens[w] {
       if (b->len < end) { b->data[b->len] = words.chars[starts[w] + k]; b->len = b->len + 1; }

@@ -1,5 +1,4 @@
-// Huffman coding of zstd literals: table descriptions, decoding of one or
-// four streams, and the encoder side (code lengths, table, streams).
+// Huffman coding of zstd literals.
 
 import "std/mem";
 import "../core/status";
@@ -7,15 +6,14 @@ import "../core/buf";
 import "common";
 import "fse";
 
-/// A Huffman decode table: cell = symbol | (code length << 8), indexed by
-/// the next `log` bits of the stream.
+/// A Huffman decode table: cell = symbol | (code length << 8), indexed by the
+/// next `log` bits of the stream.
 export struct PzsHufD {
   log: int32;
   t: uint16[2048];
 }
 
-// Decodes FSE-compressed Huffman weights. Returns the number of weights or
-// a negative status.
+// Returns the number of weights or a negative status.
 fn read_fse_weights(p: uint8*, n: int64, w: uint8*) -> int32 {
   var norm: int16[16];
   var log: int32 = 0;
@@ -54,8 +52,8 @@ fn read_fse_weights(p: uint8*, n: int64, w: uint8*) -> int32 {
   return k;
 }
 
-/// Reads a Huffman tree description from p[0 .. n] and builds the decode
-/// table. Returns the bytes used or a negative status.
+/// Reads a Huffman tree description from p[0 .. n] and builds the decode table.
+/// Returns the bytes used or a negative status.
 export fn pzs_huf_read_table(h: PzsHufD*, p: uint8*, n: int64) -> int64 {
   if (n < 1) { return (int64)PRESS_E_DATA; }
   var w: uint8[256];
@@ -96,7 +94,6 @@ export fn pzs_huf_read_table(h: PzsHufD*, p: uint8*, n: int64) -> int64 {
   rank[lastW] = rank[lastW] + 1;
   nw = nw + 1;
   if (rank[1] < 2 || (rank[1] & 1) != 0) { return (int64)PRESS_E_DATA; }
-  // Longer codes (lower weights) take the low table cells.
   var start: int32[13];
   var pos: int32 = 0;
   for x in 1..(maxBits + 1) {
@@ -122,7 +119,6 @@ export fn pzs_huf_read_table(h: PzsHufD*, p: uint8*, n: int64) -> int64 {
   return (uint8)e;
 }
 
-// Decodes dst[at .. end] from one stream, one symbol per reload.
 fn huf_tail(t: uint16*, log: int64, r: PzsBitR*, dst: uint8*, at: int64, end: int64) -> int32 {
   var k: int64 = at;
   while (k < end) {
@@ -135,7 +131,6 @@ fn huf_tail(t: uint16*, log: int64, r: PzsBitR*, dst: uint8*, at: int64, end: in
   return PRESS_OK;
 }
 
-/// Decodes `cnt` literals from a single Huffman stream.
 export fn pzs_huf_dec1(h: PzsHufD*, p: uint8*, n: int64, dst: uint8*, cnt: int64) -> int32 {
   var r: PzsBitR;
   var rc: int32 = pzs_br_init(&r, p, n);
@@ -153,7 +148,6 @@ export fn pzs_huf_dec1(h: PzsHufD*, p: uint8*, n: int64, dst: uint8*, cnt: int64
   return huf_tail(t, log, &r, dst, k, cnt);
 }
 
-/// Decodes `cnt` literals from four Huffman streams with a jump table.
 export fn pzs_huf_dec4(h: PzsHufD*, p: uint8*, n: int64, dst: uint8*, cnt: int64) -> int32 {
   if (n < 10) { return PRESS_E_DATA; }
   var l1: int64 = (int64)press_rd16(p);
@@ -205,10 +199,6 @@ export fn pzs_huf_dec4(h: PzsHufD*, p: uint8*, n: int64, dst: uint8*, cnt: int64
   return huf_tail(t, log, &r4, d4, k, last);
 }
 
-// ---------------------------------------------------------------------------
-// Encoding side.
-
-/// A Huffman encode table: code length and code per byte value.
 export struct PzsHufC {
   len: uint8[256];
   code: uint16[256];
@@ -216,8 +206,8 @@ export struct PzsHufC {
   nsym: int32;     // last used symbol + 1
 }
 
-/// Builds code lengths (at most `limit` bits) and codes from counts.
-/// Needs at least two used symbols. Returns false if it cannot.
+/// Builds code lengths (at most `limit` bits) and codes from counts. Needs at
+/// least two used symbols. Returns false if it cannot.
 export fn pzs_huf_build(hc: PzsHufC*, count: uint32*, limit: int32) -> bool {
   var order: int32[256];
   var m: int32 = 0;
@@ -228,14 +218,12 @@ export fn pzs_huf_build(hc: PzsHufC*, count: uint32*, limit: int32) -> bool {
   }
   if (m < 2) { return false; }
   hc->nsym = last + 1;
-  // Sort by count, smallest first (insertion sort, at most 256 items).
   for i in 1..m {
     var v: int32 = order[i];
     var j: int32 = i - 1;
     while (j >= 0 && count[order[j]] > count[v]) { order[j + 1] = order[j]; j = j - 1; }
     order[j + 1] = v;
   }
-  // Two-queue Huffman: nodes 0..m-1 are leaves, m.. are inner nodes.
   var wt: uint64[512];
   var parent: int32[512];
   var depth: int32[512];
@@ -257,7 +245,6 @@ export fn pzs_huf_build(hc: PzsHufC*, count: uint32*, limit: int32) -> bool {
   depth[root] = 0;
   var i: int32 = root - 1;
   while (i >= 0) { depth[i] = depth[parent[i]] + 1; i = i - 1; }
-  // Count lengths, clamp to the limit, then repair the Kraft sum.
   var bl: int64[64];
   for x in 0..64 { bl[x] = 0; }
   for x in 0..m {
@@ -287,7 +274,6 @@ export fn pzs_huf_build(hc: PzsHufC*, count: uint32*, limit: int32) -> bool {
     guard = guard + 1;
   }
   if (kraft != 0) { return false; }
-  // Rarest symbols get the longest codes.
   var maxBits: int32 = limit;
   while (maxBits > 0 && bl[maxBits] == 0) { maxBits = maxBits - 1; }
   var at: int32 = 0;
@@ -301,7 +287,6 @@ export fn pzs_huf_build(hc: PzsHufC*, count: uint32*, limit: int32) -> bool {
   return true;
 }
 
-/// Assigns codes from lengths the same way the decoder lays out its table.
 export fn pzs_huf_codes(hc: PzsHufC*) {
   var mb: int32 = hc->maxBits;
   var rank: int32[13];
@@ -323,8 +308,8 @@ export fn pzs_huf_codes(hc: PzsHufC*) {
   }
 }
 
-/// Bits needed to code count[] with this table, or -1 if a used symbol
-/// has no code.
+/// Bits needed to code count[] with this table, or -1 if a used symbol has no
+/// code.
 export fn pzs_huf_cost(hc: PzsHufC*, count: uint32*) -> int64 {
   var bits: int64 = 0;
   for s in 0..256 {
@@ -385,8 +370,8 @@ fn write_fse_weights(dst: uint8*, w: uint8*, n: int32) -> int64 {
   return hs + sz;
 }
 
-/// Writes the tree description for hc into dst (needs 256 bytes). Returns
-/// its size, or -1 when the weights cannot be described.
+/// Writes the tree description for hc into dst (256 bytes). Returns its size,
+/// or -1 when the weights cannot be described.
 export fn pzs_huf_write_table(hc: PzsHufC*, dst: uint8*) -> int64 {
   var w: uint8[256];
   var n: int32 = hc->nsym - 1;

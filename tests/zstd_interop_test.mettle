@@ -1,5 +1,4 @@
-// Zstandard interop with the reference `zstd` tool, both ways. Files go
-// to build/tmp. Skipped with a note when `zstd` is not installed.
+// Zstandard interop with the reference `zstd` tool, both ways.
 import "press/press";
 import "press/zstd/zstd";
 import "tutil";
@@ -99,7 +98,6 @@ fn main() -> int32 {
   var small: int64 = 200000;
   t_ok("write small", write_file("build/tmp/zi_small.bin", p, small));
 
-  // Ours, decoded by zstd.
   var levels: int32[6] = [1, 3, 6, 9, 16, 19];
   for i in 0..6 {
     var lv: int32 = levels[i];
@@ -115,7 +113,6 @@ fn main() -> int32 {
     press_buf_free(&c);
     press_buf_free(&d);
   }
-  // Our streaming output (no content size in the header).
   var ze: PressZstdEnc;
   press_zstd_enc_init(&ze, 3);
   var sc: PressBuf;
@@ -134,7 +131,6 @@ fn main() -> int32 {
   read_file("build/tmp/zi_ours.out", &sd);
   t_ok("zstd -d ours stream same", same(&sd, p, n));
 
-  // zstd's output, decoded by us.
   var opts: string[7] = ["-1", "-3", "-9", "-19", "--ultra -22", "-3 --no-check", "-19 --no-check"];
   for i in 0..7 {
     var src: string = "build/tmp/zi_in.bin";
@@ -144,15 +140,12 @@ fn main() -> int32 {
     t_eq("zstd {opts[i]}", (int64)sh(cmd), 0);
     check_ours("zstd {opts[i]}", "build/tmp/zi_ref.zst", p, m);
   }
-  // From a pipe: no content size, window descriptor instead.
   t_eq("zstd pipe", (int64)sh("zstd -q -3 -c < build/tmp/zi_in.bin > build/tmp/zi_ref.zst"), 0);
   check_ours("zstd pipe", "build/tmp/zi_ref.zst", p, n);
-  // Small blocks and long distance mode.
   t_eq("zstd -B", (int64)sh("zstd -q -f -5 -B4096 build/tmp/zi_in.bin -o build/tmp/zi_ref.zst"), 0);
   check_ours("zstd -B4096", "build/tmp/zi_ref.zst", p, n);
   t_eq("zstd --long", (int64)sh("zstd -q -f -3 --long=24 build/tmp/zi_in.bin -o build/tmp/zi_ref.zst"), 0);
   check_ours("zstd --long", "build/tmp/zi_ref.zst", p, n);
-  // Several frames back to back, with our own frame in the middle.
   sh("zstd -q -f -1 build/tmp/zi_small.bin -o build/tmp/zi_a.zst");
   var mid: PressBuf;
   press_zstd_compress(p, small, 2, &mid);
@@ -164,7 +157,6 @@ fn main() -> int32 {
   read_file("build/tmp/zi_multi.bin", &triple);
   check_ours("multi-frame", "build/tmp/zi_multi.zst", triple.data, triple.len);
   t_eq("zstd -d multi", (int64)sh("zstd -q -d -f build/tmp/zi_multi.zst -o build/tmp/zi_multi.out && cmp -s build/tmp/zi_multi.out build/tmp/zi_multi.bin"), 0);
-  // An empty input both ways.
   sh("printf '' > build/tmp/zi_empty.bin");
   sh("zstd -q -f build/tmp/zi_empty.bin -o build/tmp/zi_empty.zst");
   check_ours("zstd empty", "build/tmp/zi_empty.zst", p, 0);

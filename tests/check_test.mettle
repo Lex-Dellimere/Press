@@ -14,11 +14,9 @@ fn main() -> int32 {
   t_eqx("xxh64 empty", press_xxh64(abc.chars, 0, 0), 0xef46db3751d8e999);
   t_eqx("xxh64 abc", press_xxh64(abc.chars, 3, 0), 0x44bc2cf5ad770999);
 
-  // 100 KB of pseudo-random bytes: values from Python's zlib and xxhash spec runs.
   var n: int64 = 100000;
   var p: uint8* = (uint8*)malloc(n);
   for i in 0..n { p[i] = (uint8)((i * 7 + (i >> 5) * 13) & 255); }
-  // Split computation must match one shot.
   var c1: uint32 = press_crc32(0, p, n);
   var c2: uint32 = press_crc32(press_crc32(0, p, 777), p + 777, n - 777);
   t_eqx("crc32 split", (uint64)c2, (uint64)c1);

@@ -1,8 +1,6 @@
-// Huffman code building for the DEFLATE encoder: code lengths limited to a
-// maximum (15 for data, 7 for the code-length code) and canonical codes.
+// Huffman code lengths and canonical codes for the DEFLATE encoder.
 
-// Builds code lengths for n symbols from their frequencies. Symbols with a
-// zero frequency get length 0. At least two symbols always get a code, so
+// A zero frequency gives length 0. At least two symbols always get a code, so
 // every decoder accepts the result.
 export fn pdf_make_lens(freq: uint32*, n: int64, maxbits: int64, lens: uint8*) {
   var keys: uint64[288];
@@ -12,7 +10,6 @@ export fn pdf_make_lens(freq: uint32*, n: int64, maxbits: int64, lens: uint8*) {
     if (freq[s] != 0) { keys[cnt] = ((uint64)freq[s] << 16) | (uint64)s; cnt = cnt + 1; }
   }
   if (cnt < 2) {
-    // One or no used symbols: give two symbols one-bit codes.
     var a: int64 = 0;
     if (cnt == 1) { a = (int64)(keys[0] & 65535); }
     var b: int64 = 0;
@@ -21,7 +18,6 @@ export fn pdf_make_lens(freq: uint32*, n: int64, maxbits: int64, lens: uint8*) {
     lens[b] = 1;
     return;
   }
-  // Shell sort by frequency, then symbol.
   var gap: int64 = 1;
   while (gap < cnt / 3) { gap = gap * 3 + 1; }
   while (gap > 0) {
@@ -72,7 +68,6 @@ export fn pdf_make_lens(freq: uint32*, n: int64, maxbits: int64, lens: uint8*) {
     depth = depth + 1;
     used = 0;
   }
-  // a2[i] is now the length for the i-th rarest symbol. Limit to maxbits.
   var count: int64[64];
   var over: bool = false;
   for i in 0..cnt {
@@ -100,7 +95,6 @@ export fn pdf_make_lens(freq: uint32*, n: int64, maxbits: int64, lens: uint8*) {
       total = total - 1;
     }
   }
-  // Rarest symbols get the longest codes.
   var idx: int64 = 0;
   var len: int64 = maxbits;
   if (!over) { len = 63; }

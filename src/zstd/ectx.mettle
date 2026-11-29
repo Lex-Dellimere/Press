@@ -1,5 +1,4 @@
-// Encoder context shared by the match finders and the block encoder:
-// level parameters, the input window, hash tables and the sequence store.
+// Encoder context: level parameters, window, hash tables and sequence store.
 
 import "std/mem";
 import "../core/status";
@@ -18,9 +17,8 @@ export const PZS_S_OPT: int32 = 6;
 
 export const PZS_SEQ_CAP: int64 = 43800;
 
-// Per level: window log, chain log, hash log, search log, min match,
-// target length, strategy. Levels 20 to 22 reuse the strongest settings
-// with bigger windows.
+// Per level: window log, chain log, hash log, search log, min match, target
+// length, strategy.
 const LEVELS: int32[161] = [
   19, 12, 13, 1, 6, 1, 1,      // 0 is not used
   19, 12, 13, 1, 6, 1, 1,      // 1
@@ -47,7 +45,6 @@ const LEVELS: int32[161] = [
   27, 27, 25, 9, 3, 999, 6     // 22
 ];
 
-/// Encoder state for one frame.
 export struct PzsEnc {
   level: int32;
   wlog: int32;
@@ -58,14 +55,11 @@ export struct PzsEnc {
   tlen: int32;
   strat: int32;
   window: int64;
-  // Input: b[0 .. blen] holds history and pending input; pos is the first
-  // byte not yet compressed.
   b: uint8*;
   blen: int64;
   bcap: int64;
   own: bool;
   pos: int64;
-  // Match finder tables (entries are indexes into b).
   ht: uint32*;
   ht2: uint32*;
   ct: uint32*;
@@ -73,7 +67,6 @@ export struct PzsEnc {
   h2size: int64;
   csize: int64;
   next_up: int64;
-  // Sequence store for the current block.
   lit: uint8*;
   nlit: int64;
   sll: uint32*;
@@ -82,7 +75,6 @@ export struct PzsEnc {
   nseq: int64;
   rep: uint32[3];     // repeat offsets as the decoder has them
   srep: uint32[3];    // working copy while a block is parsed
-  // Entropy state.
   huf_prev: PzsHufC;
   huf_prev_ok: bool;
   huf_new: PzsHufC;
@@ -98,7 +90,6 @@ export struct PzsEnc {
   scratch: uint8*;    // compressed block output
   scap: int64;
   opt: uint8*;        // optimal parser work memory
-  // Frame.
   fcs: int64;         // content size, or -1 when unknown
   started: bool;
   xx: PressXxh64;
@@ -131,7 +122,6 @@ export fn pzs_enc_params(e: PzsEnc*, level: int32, src_size: int64) {
   e->window = (int64)1 << (int64)e->wlog;
 }
 
-/// Allocates the tables and buffers for the chosen parameters.
 export fn pzs_enc_alloc(e: PzsEnc*) -> int32 {
   e->hsize = (int64)1 << (int64)e->hlog;
   e->ht = (uint32*)calloc(e->hsize, 4);
@@ -155,7 +145,6 @@ export fn pzs_enc_alloc(e: PzsEnc*) -> int32 {
   if (e->ht == 0 || e->lit == 0 || e->sll == 0 || e->sml == 0 || e->sob == 0 || e->codes == 0 || e->scratch == 0) {
     return PRESS_E_MEM;
   }
-  // Code lookup for small lengths.
   for i in 0..64 {
     var c: int32 = 0;
     while (c < 35 && PZS_LL_BASE[c + 1] <= (uint32)i) { c = c + 1; }
@@ -178,7 +167,6 @@ export fn pzs_enc_alloc(e: PzsEnc*) -> int32 {
   return PRESS_OK;
 }
 
-/// Frees everything the context owns, and the context.
 export fn pzs_enc_delete(e: PzsEnc*) {
   if (e == 0) { return; }
   if (e->own && e->b != 0) { free(e->b); }
@@ -213,9 +201,9 @@ export fn pzs_enc_delete(e: PzsEnc*) {
   return (v * (uint64)0xCF1BBCDCB7A56463) >> (uint64)(64 - hlog);
 }
 
-/// Updates the repeat offsets rep[0..3] for a match at distance o after
-/// ll literals, the way the decoder does, and returns the offset code
-/// (1 to 3 for a repeat, o + 3 otherwise).
+/// Updates the repeat offsets rep[0..3] for a match at distance o after ll
+/// literals, the way the decoder does, and returns the offset code (1 to 3 for
+/// a repeat, o + 3 otherwise).
 @inline export fn pzs_rep_update(rep: uint32*, o: uint32, ll: int64) -> uint32 {
   var r0: uint32 = rep[0];
   var r1: uint32 = rep[1];
@@ -235,9 +223,6 @@ export fn pzs_enc_delete(e: PzsEnc*) {
   return o + 3;
 }
 
-/// Appends a sequence: ll literals from b[anchor ..], then a match of ml
-/// bytes at distance off. Picks the repeat code and updates srep the way
-/// the decoder will.
 export fn pzs_store(e: PzsEnc*, anchor: int64, ll: int64, off: int64, ml: int64) {
   var d: uint8* = e->lit + e->nlit;
   var s: uint8* = e->b + anchor;
@@ -260,7 +245,6 @@ export fn pzs_store(e: PzsEnc*, anchor: int64, ll: int64, off: int64, ml: int64)
   e->nseq = k + 1;
 }
 
-/// Appends the literals b[anchor .. end] that follow the last match.
 export fn pzs_store_last(e: PzsEnc*, anchor: int64, end: int64) {
   if (end > anchor) {
     memcpy(e->lit + e->nlit, e->b + anchor, end - anchor);

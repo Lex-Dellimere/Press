@@ -1,12 +1,4 @@
 // Benchmark: Press against the gzip, zstd and lz4 command-line tools.
-//
-//   mbuild bench                 # built-in test files
-//   mbuild bench FILE...         # your own files
-//
-// For each file and level it prints the compressed size and the speed of
-// compression and decompression in MB/s (best of three runs, one thread).
-// The tools' times include starting the process, so small files flatter
-// Press; use files of a few MB or more.
 
 import "std/io";
 import "std/mem";
@@ -49,7 +41,6 @@ fn bn_pad(s: string, w: int64) -> string {
   return r;
 }
 
-// Runs one Press codec: 0 gzip, 1 zstd, 2 lz4.
 fn bn_comp(kind: int32, p: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
   if (kind == 0) { return press_gzip_compress(p, n, level, out); }
   if (kind == 1) { return press_zstd_compress(p, n, level, out); }
@@ -156,8 +147,6 @@ fn main(argc: int32, argv: cstring*) -> int32 {
     for i in 1..argc { bn_file(str_from_cstr(argv[i])); }
     return 0;
   }
-  // Default files: this project's source code, and the Mettle compiler
-  // binary when it can be found (a typical executable).
   bn_sh("cat src/*.mettle src/*/*.mettle tests/*.mettle > build/bench/press-src.txt");
   bn_sh("cat build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt > build/bench/src4.txt");
   bn_file("build/bench/src4.txt");

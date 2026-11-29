@@ -1,18 +1,4 @@
-// Streaming DEFLATE, zlib and gzip: feed input in pieces of any size and get
-// output as it is ready. Each feed appends to `out`; you may use and clear
-// `out` between calls.
-//
-//   var e: PressDeflateEnc;
-//   press_deflate_enc_init(&e, PRESS_FMT_GZIP, 6);
-//   press_deflate_enc_feed(&e, chunk, n, &out);   // as many times as needed
-//   press_deflate_enc_finish(&e, &out);
-//   press_deflate_enc_free(&e);
-//
-//   var d: PressDeflateDec;
-//   press_deflate_dec_init(&d, PRESS_FMT_AUTO);
-//   press_deflate_dec_feed(&d, chunk, n, &out);   // as many times as needed
-//   rc = press_deflate_dec_finish(&d);            // PRESS_E_TRUNC if cut short
-//   press_deflate_dec_free(&d);
+// Streaming DEFLATE, zlib and gzip encoders and decoders.
 
 import "std/mem";
 import "../core/status";
@@ -23,7 +9,6 @@ import "inflate";
 import "deflate";
 import "wrap";
 
-/// A streaming encoder. Zero it or call press_deflate_enc_init first.
 export struct PressDeflateEnc {
   c: PdfDeflate*;
   format: int32;
@@ -67,7 +52,6 @@ fn pdf_enc_start(e: PressDeflateEnc*, out: PressBuf*) -> int32 {
   return rc;
 }
 
-/// Adds n bytes of input. Compressed output is appended to out as it is made.
 export fn press_deflate_enc_feed(e: PressDeflateEnc*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (e == 0 || e->c == 0 || out == 0 || n < 0 || (p == 0 && n > 0)) { return PRESS_E_ARG; }
   if (e->done) { return PRESS_E_STATE; }
@@ -79,8 +63,6 @@ export fn press_deflate_enc_feed(e: PressDeflateEnc*, p: uint8*, n: int64, out: 
   return pdf_deflate_feed(e->c, p, n, out);
 }
 
-/// Writes out everything fed so far, so a reader can decode all of it now
-/// (like zlib's Z_SYNC_FLUSH). Costs a few bytes; use it between messages.
 export fn press_deflate_enc_flush(e: PressDeflateEnc*, out: PressBuf*) -> int32 {
   if (e == 0 || e->c == 0 || out == 0) { return PRESS_E_ARG; }
   if (e->done) { return PRESS_E_STATE; }
@@ -89,7 +71,6 @@ export fn press_deflate_enc_flush(e: PressDeflateEnc*, out: PressBuf*) -> int32 
   return pdf_deflate_drain(e->c, false, out);
 }
 
-/// Ends the stream: writes the rest of the data and the trailer.
 export fn press_deflate_enc_finish(e: PressDeflateEnc*, out: PressBuf*) -> int32 {
   if (e == 0 || e->c == 0 || out == 0) { return PRESS_E_ARG; }
   if (e->done) { return PRESS_E_STATE; }
@@ -115,7 +96,6 @@ export fn press_deflate_enc_finish(e: PressDeflateEnc*, out: PressBuf*) -> int32
   return PRESS_OK;
 }
 
-/// Frees the encoder's memory. Safe to call more than once.
 export fn press_deflate_enc_free(e: PressDeflateEnc*) {
   if (e == 0) { return; }
   if (e->c != 0) {
@@ -130,7 +110,6 @@ const PDF_P_BODY: int32 = 1;
 const PDF_P_TAIL: int32 = 2;
 const PDF_P_DONE: int32 = 3;
 
-/// A streaming decoder. Zero it or call press_deflate_dec_init first.
 export struct PressDeflateDec {
   st: PdfInflate*;
   format: int32;
@@ -208,7 +187,6 @@ fn pdf_dec_body(d: PressDeflateDec*, out: PressBuf*) -> int32 {
     d->size = d->size + made;
   }
   pdf_dec_drop(d, used);
-  // Keep only the last 32 KiB of history once it grows.
   if (d->hist.len > 262144) {
     memmove(d->hist.data, d->hist.data + d->hist.len - 32768, 32768);
     d->hist.len = 32768;
@@ -238,8 +216,6 @@ fn pdf_dec_tail(d: PressDeflateDec*) -> int32 {
   return PRESS_OK;
 }
 
-/// Adds n bytes of compressed input. Decoded output is appended to out.
-/// Input after the end of a raw or zlib stream is ignored.
 export fn press_deflate_dec_feed(d: PressDeflateDec*, p: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (d == 0 || d->st == 0 || out == 0 || n < 0 || (p == 0 && n > 0)) { return PRESS_E_ARG; }
   if (d->phase == PDF_P_DONE) { return PRESS_OK; }
@@ -255,8 +231,8 @@ export fn press_deflate_dec_feed(d: PressDeflateDec*, p: uint8*, n: int64, out: 
   return PRESS_OK;
 }
 
-/// Call after the last feed. PRESS_OK if the input ended at the end of a
-/// complete stream, PRESS_E_TRUNC if it was cut short.
+/// PRESS_OK if the input ended at the end of a complete stream, PRESS_E_TRUNC
+/// if it was cut short.
 export fn press_deflate_dec_finish(d: PressDeflateDec*) -> int32 {
   if (d == 0 || d->st == 0) { return PRESS_E_ARG; }
   if (d->phase == PDF_P_DONE) { return PRESS_OK; }
@@ -264,7 +240,6 @@ export fn press_deflate_dec_finish(d: PressDeflateDec*) -> int32 {
   return PRESS_E_TRUNC;
 }
 
-/// Frees the decoder's memory. Safe to call more than once.
 export fn press_deflate_dec_free(d: PressDeflateDec*) {
   if (d == 0) { return; }
   if (d->st != 0) { free(d->st); d->st = (PdfInflate*)0; }

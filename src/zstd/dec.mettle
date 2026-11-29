@@ -1,6 +1,4 @@
 // Zstandard decoder: frame headers, blocks, literals, sequences.
-// pzs_dec_block decodes one compressed block; the one-shot and streaming
-// front ends both drive it.
 
 import "std/mem";
 import "../core/status";
@@ -12,7 +10,6 @@ import "huf";
 
 const SEQ_MAX: int64 = 43700;   // a block of 128 KiB holds at most 43691 sequences
 
-/// Decoder state kept across the blocks of a frame.
 export struct PzsDec {
   own: PzsSeqD[1280];     // tables built from the stream: LL at 0, OF at 512, ML at 768
   def: PzsSeqD[160];      // predefined tables: LL at 0, OF at 64, ML at 96
@@ -33,7 +30,6 @@ export struct PzsDec {
   block_max: int64;
 }
 
-/// Parsed frame header.
 export struct PzsFrameHdr {
   hsize: int64;    // header bytes, magic included
   fcs: int64;      // content size, or -1 when unknown
@@ -63,7 +59,6 @@ export fn pzs_dec_new() -> PzsDec* {
   return d;
 }
 
-/// Frees a decoder context.
 export fn pzs_dec_delete(d: PzsDec*) {
   if (d == 0) { return; }
   if (d->lit != 0) { free(d->lit); }
@@ -73,7 +68,6 @@ export fn pzs_dec_delete(d: PzsDec*) {
   free(d);
 }
 
-/// Resets the per-frame state for a frame with the given window size.
 export fn pzs_dec_reset(d: PzsDec*, window: int64) {
   d->rep[0] = 1;
   d->rep[1] = 4;
@@ -87,7 +81,6 @@ export fn pzs_dec_reset(d: PzsDec*, window: int64) {
   if (d->block_max > PZS_BLOCK_MAX) { d->block_max = PZS_BLOCK_MAX; }
 }
 
-/// Bytes the frame header takes, from its first 5 bytes (p needs 5).
 export fn pzs_frame_hdr_size(p: uint8*) -> int64 {
   var fd: int32 = (int32)p[4];
   var single: bool = (fd & 32) != 0;
@@ -103,7 +96,6 @@ export fn pzs_frame_hdr_size(p: uint8*) -> int64 {
   return sz;
 }
 
-/// Parses a frame header at p[0 .. n] (magic included).
 export fn pzs_frame_hdr(p: uint8*, n: int64, h: PzsFrameHdr*) -> int32 {
   if (n < 5) { return PRESS_E_TRUNC; }
   if (press_rd32(p) != PZS_MAGIC) { return PRESS_E_DATA; }
@@ -144,9 +136,6 @@ export fn pzs_frame_hdr(p: uint8*, n: int64, h: PzsFrameHdr*) -> int32 {
   h->dict = dict;
   return PRESS_OK;
 }
-
-// ---------------------------------------------------------------------------
-// Literals section.
 
 fn dec_lits(d: PzsDec*, p: uint8*, n: int64, used: int64*) -> int32 {
   if (n < 1) { return PRESS_E_DATA; }
@@ -225,10 +214,6 @@ fn dec_lits(d: PzsDec*, p: uint8*, n: int64, used: int64*) -> int32 {
   return PRESS_OK;
 }
 
-// ---------------------------------------------------------------------------
-// Sequences section.
-
-// Sets up the table for LL (which 0), OF (1) or ML (2). Returns bytes used.
 fn seq_table(d: PzsDec*, which: int32, mode: int32, p: uint8*, n: int64) -> int64 {
   var kind: int32 = PZS_K_LL;
   var maxSym: int32 = PZS_LL_MAX;
@@ -269,8 +254,8 @@ fn seq_table(d: PzsDec*, which: int32, mode: int32, p: uint8*, n: int64) -> int6
   return 0;
 }
 
-// Reads the sequences section header and tables. Sets *nseq and returns
-// the bytes used, or a negative status.
+// Reads the sequences section header and tables. Sets *nseq and returns the
+// bytes used, or a negative status.
 fn seq_header(d: PzsDec*, p: uint8*, n: int64, nseq: int64*) -> int64 {
   if (n < 1) { return (int64)PRESS_E_DATA; }
   var b0: int64 = (int64)p[0];
@@ -314,8 +299,6 @@ fn seq_header(d: PzsDec*, p: uint8*, n: int64, nseq: int64*) -> int64 {
   return at;
 }
 
-// Decodes nseq sequences from the bit stream p[0 .. n] into d->s_*.
-// Sets *mlsum to the total match length.
 fn seq_decode(d: PzsDec*, p: uint8*, n: int64, nseq: int64, mlsum: int64*) -> int32 {
   var r: PzsBitR;
   if (pzs_br_init(&r, p, n) != PRESS_OK) { return PRESS_E_DATA; }
@@ -388,8 +371,8 @@ fn seq_decode(d: PzsDec*, p: uint8*, n: int64, nseq: int64, mlsum: int64*) -> in
 
 const SMALL_OFF: int64[8] = [0, 8, 8, 9, 8, 10, 12, 14];
 
-// Copies a match of ml bytes from off back. The caller checked the
-// offset and that o has ml + 8 bytes of room past op when `wide`.
+// The caller checked the offset and that o has ml + 8 bytes of room past op
+// when `wide`.
 @inline fn copy_match(o: uint8*, op: int64, off: int64, ml: int64, wide: bool) {
   var m: int64 = op - off;
   if (!wide) {
@@ -415,7 +398,6 @@ const SMALL_OFF: int64[8] = [0, 8, 8, 9, 8, 10, 12, 14];
   }
 }
 
-// Runs the decoded sequences, appending the block output to out.
 fn exec_seqs(d: PzsDec*, nseq: int64, total: int64, out: PressBuf*, hist: int64) -> int32 {
   var rc: int32 = press_buf_reserve_soft(out, total, total + PZS_SLACK);
   if (rc != PRESS_OK) { return rc; }
@@ -452,8 +434,6 @@ fn exec_seqs(d: PzsDec*, nseq: int64, total: int64, out: PressBuf*, hist: int64)
   return PRESS_OK;
 }
 
-/// Decodes one compressed block of n bytes and appends its output to out.
-/// Offsets may reach back to out->data[hist].
 export fn pzs_dec_block(d: PzsDec*, p: uint8*, n: int64, out: PressBuf*, hist: int64) -> int32 {
   var used: int64 = 0;
   var rc: int32 = dec_lits(d, p, n, &used);
@@ -469,10 +449,6 @@ export fn pzs_dec_block(d: PzsDec*, p: uint8*, n: int64, out: PressBuf*, hist: i
   return exec_seqs(d, nseq, d->ln + mlsum, out, hist);
 }
 
-// ---------------------------------------------------------------------------
-// One-shot frame decoding.
-
-// Decodes the frame at p[0 .. n]. Sets *used to its size.
 fn dec_frame(d: PzsDec*, p: uint8*, n: int64, out: PressBuf*, wmax: int64, used: int64*) -> int32 {
   var h: PzsFrameHdr;
   var rc: int32 = pzs_frame_hdr(p, n, &h);
@@ -524,8 +500,8 @@ fn dec_frame(d: PzsDec*, p: uint8*, n: int64, out: PressBuf*, wmax: int64, used:
   return PRESS_OK;
 }
 
-/// Decodes every frame in p[0 .. n] (skippable frames are skipped) and
-/// appends the output to out. On error out keeps its old length.
+/// Decodes every frame in p[0 .. n] (skippable frames are skipped) and appends
+/// the output to out. On error out keeps its old length.
 export fn pzs_decompress(p: uint8*, n: int64, out: PressBuf*, wmax: int64) -> int32 {
   if (n < 0 || out == 0 || (p == 0 && n > 0)) { return PRESS_E_ARG; }
   var d: PzsDec* = (PzsDec*)0;

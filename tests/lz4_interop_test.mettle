@@ -1,5 +1,4 @@
 // Interop with the reference `lz4` command line tool, both directions.
-// Skipped (with a note) when `lz4` is not installed.
 
 import "press/press";
 import "press/lz4/lz4";
@@ -43,7 +42,6 @@ fn read_file(path: string, out: PressBuf*) -> bool {
   return true;
 }
 
-// Our frame -> lz4 -d -> compare.
 fn ours_to_lz4(name: string, frame: uint8*, fn_: int64, p: uint8*, n: int64) {
   var f: string = "{IO_DIR}/ours.lz4";
   var o: string = "{IO_DIR}/ours.out";
@@ -56,7 +54,6 @@ fn ours_to_lz4(name: string, frame: uint8*, fn_: int64, p: uint8*, n: int64) {
   press_buf_free(&r);
 }
 
-// lz4 output -> our decoders -> compare.
 fn lz4_to_ours(name: string, opts: string, p: uint8*, n: int64) {
   var raw: string = "{IO_DIR}/in.raw";
   var f: string = "{IO_DIR}/theirs.lz4";
@@ -69,7 +66,6 @@ fn lz4_to_ours(name: string, opts: string, p: uint8*, n: int64) {
   var rc2: int32 = press_lz4_decompress(c.data, c.len, &r);
   t_eq("{name} we decode", rc2, 0);
   t_ok("{name} same bytes", tl_same(&r, p, n));
-  // Stream decode with 1 to 7 byte pieces.
   var d: PressLz4Dec;
   var r2: PressBuf;
   press_lz4_dec_init(&d);
@@ -98,7 +94,6 @@ fn main() -> int32 {
   sh("mkdir -p {IO_DIR}");
   var sizes: int64[7] = [0, 1, 1000, 100000, 1500000, 3000000, 9000000];
   var kinds: int32[7] = [2, 2, 4, 1, 4, 0, 4];
-  // Our frames, decoded by lz4.
   for i in 0..7 {
     var n: int64 = sizes[i];
     var p: uint8* = tl_gen(kinds[i], n, (uint64)(i + 400));
@@ -120,7 +115,6 @@ fn main() -> int32 {
     press_buf_free(&f2);
     free(p);
   }
-  // Every optional header feature, built by hand, decoded by lz4.
   var q: uint8* = tl_gen(4, 700000, 12);
   for flags in 0..16 {
     var f3: PressBuf;
@@ -129,7 +123,6 @@ fn main() -> int32 {
     press_buf_free(&f3);
   }
   free(q);
-  // Their frames, decoded by us.
   var opts: string[16] = ["-1", "-9", "-12", "-1 --content-size", "-9 --content-size", "-1 -BD", "-9 -BD", "-1 -BX", "-1 -BD -BX --content-size", "-1 -B4 -BD", "-3 -B5 -BD -BX", "-1 -B6", "-1 --no-frame-crc", "-1 -l", "-9 -l", "-1 -B4"];
   for i in 0..7 {
     var n2: int64 = sizes[i];
