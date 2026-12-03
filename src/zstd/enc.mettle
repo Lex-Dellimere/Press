@@ -10,7 +10,7 @@ import "match";
 import "opt";
 import "eblock";
 
-// Creates a context for the level. src_size is the input size or -1.
+// creates a context for the level. src_size is the input size or -1.
 fn enc_new(level: int32, src_size: int64) -> PzsEnc* {
   var e: PzsEnc* = new PzsEnc;
   if (e == 0) { return (PzsEnc*)0; }
@@ -39,12 +39,27 @@ fn write_header(e: PzsEnc*, out: PressBuf*) -> int32 {
   var fd: int32 = (ff << 6) | 4;
   if (single) { fd = fd | 32; }
   h[4] = (uint8)fd;
-  if (!single) { h[5] = (uint8)((e->wlog - 10) << 3); n = 6; }
+  if (!single) {
+    h[5] = (uint8)((e->wlog - 10) << 3);
+    n = 6;
+  }
   if (fcs >= 0) {
-    if (ff == 0) { h[n] = (uint8)fcs; n = n + 1; }
-    else if (ff == 1) { press_wr16(&h[n], (uint32)(fcs - 256)); n = n + 2; }
-    else if (ff == 2) { press_wr32(&h[n], (uint32)fcs); n = n + 4; }
-    else { press_wr64(&h[n], (uint64)fcs); n = n + 8; }
+    if (ff == 0) {
+      h[n] = (uint8)fcs;
+      n = n + 1;
+    }
+    else if (ff == 1) {
+      press_wr16(&h[n], (uint32)(fcs - 256));
+      n = n + 2;
+    }
+    else if (ff == 2) {
+      press_wr32(&h[n], (uint32)fcs);
+      n = n + 4;
+    }
+    else {
+      press_wr64(&h[n], (uint64)fcs);
+      n = n + 8;
+    }
   }
   e->started = true;
   return press_buf_append(out, &h[0], n);
@@ -81,7 +96,10 @@ fn parse_block(e: PzsEnc*, s: int64, end: int64) {
   e->srep[0] = e->rep[0];
   e->srep[1] = e->rep[1];
   e->srep[2] = e->rep[2];
-  if (end - s < 16) { pzs_store_last(e, s, end); return; }
+  if (end - s < 16) {
+    pzs_store_last(e, s, end);
+    return;
+  }
   switch (e->strat) {
     case 1: { pzs_fast(e, s, end); }
     case 2: { pzs_dfast(e, s, end); }
@@ -92,7 +110,7 @@ fn parse_block(e: PzsEnc*, s: int64, end: int64) {
   }
 }
 
-/// Compresses b[s .. end] (at most 128 KiB) as one block and appends it.
+/// compresses b[s .. end] (at most 128 KiB) as one block and appends it.
 export fn pzs_enc_block(e: PzsEnc*, s: int64, end: int64, last: bool, out: PressBuf*) -> int32 {
   var n: int64 = end - s;
   var src: uint8* = e->b + s;
@@ -164,7 +182,11 @@ export fn pzs_rebase(t: uint32*, n: int64, d: uint32) {
   if (t == 0) { return; }
   for i in 0..n {
     var v: uint32 = t[i];
-    if (v < d) { t[i] = 0; } else { t[i] = v - d; }
+    if (v < d) {
+      t[i] = 0;
+    } else {
+      t[i] = v - d;
+    }
   }
 }
 
@@ -178,12 +200,16 @@ fn stream_new(z: PressZstdEnc*, level: int32, fcs: int64) -> int32 {
   e->own = true;
   e->bcap = e->window * 2 + PZS_BLOCK_MAX * 4;
   e->b = (uint8*)malloc(e->bcap);
-  if (e->b == 0) { pzs_enc_delete(e); z->e = (PzsEnc*)0; return PRESS_E_MEM; }
+  if (e->b == 0) {
+    pzs_enc_delete(e);
+    z->e = (PzsEnc*)0;
+    return PRESS_E_MEM;
+  }
   press_xxh64_init(&e->xx, 0);
   return PRESS_OK;
 }
 
-/// Prepares a streaming encoder for the level (as press_zstd_compress). Free it
+/// prepares a streaming encoder for the level (as press_zstd_compress). free it
 /// with press_zstd_enc_free.
 export fn press_zstd_enc_init(z: PressZstdEnc*, level: int32) -> int32 {
   if (z == 0) { return PRESS_E_ARG; }
@@ -248,7 +274,10 @@ export fn press_zstd_enc_finish(z: PressZstdEnc*, out: PressBuf*) -> int32 {
   if (out == 0) { return PRESS_E_ARG; }
   if (z->err != PRESS_OK) { return z->err; }
   var rc: int32 = finish(z, out);
-  if (rc != PRESS_OK) { z->err = rc; return rc; }
+  if (rc != PRESS_OK) {
+    z->err = rc;
+    return rc;
+  }
   z->done = true;
   return PRESS_OK;
 }
@@ -263,7 +292,7 @@ export fn pzs_compress(src: uint8*, n: int64, level: int32, out: PressBuf*) -> i
     rc = enc_direct(e, src, n, out);
     pzs_enc_delete(e);
   } else {
-    // Very large inputs go through the streaming path, which keeps only
+    // very large inputs go through the streaming path, which keeps only
     // the window in memory, with the content size still in the header.
     var z: PressZstdEnc;
     rc = stream_new(&z, level, n);

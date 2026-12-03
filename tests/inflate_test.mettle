@@ -8,7 +8,10 @@ import "std/io";
 
 fn check_one(name: string, orig: PressBuf*, kind: int32, path: string) {
   var c: PressBuf;
-  if (!t_read_file(path, &c)) { t_ok(name + " read", false); return; }
+  if (!t_read_file(path, &c)) {
+    t_ok(name + " read", false);
+    return;
+  }
   var o: PressBuf;
   var rc: int32 = 0;
   if (kind == 0) { rc = press_deflate_decompress(c.data, c.len, &o); }

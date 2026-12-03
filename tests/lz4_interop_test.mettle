@@ -1,4 +1,4 @@
-// Interop with the reference `lz4` command line tool, both directions.
+// interop with the reference `lz4` command line tool, both directions.
 
 import "press/press";
 import "press/lz4/lz4";
@@ -123,7 +123,12 @@ fn main() -> int32 {
     press_buf_free(&f3);
   }
   free(q);
-  var opts: string[16] = ["-1", "-9", "-12", "-1 --content-size", "-9 --content-size", "-1 -BD", "-9 -BD", "-1 -BX", "-1 -BD -BX --content-size", "-1 -B4 -BD", "-3 -B5 -BD -BX", "-1 -B6", "-1 --no-frame-crc", "-1 -l", "-9 -l", "-1 -B4"];
+  var opts: string[16] =
+      [
+        "-1", "-9", "-12", "-1 --content-size", "-9 --content-size", "-1 -BD", "-9 -BD",
+        "-1 -BX", "-1 -BD -BX --content-size", "-1 -B4 -BD", "-3 -B5 -BD -BX", "-1 -B6",
+        "-1 --no-frame-crc", "-1 -l", "-9 -l", "-1 -B4"
+      ];
   for i in 0..7 {
     var n2: int64 = sizes[i];
     var p2: uint8* = tl_gen(kinds[i], n2, (uint64)(i + 900));

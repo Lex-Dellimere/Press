@@ -1,4 +1,4 @@
-// Checksums against published values and against each other.
+// checksums against published values and against each other.
 import "press/press";
 import "tutil";
 import "std/mem";

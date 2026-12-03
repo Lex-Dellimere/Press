@@ -36,7 +36,7 @@ fn plz_hc_insert(s: PlzHc*, upto: int64) {
   if (upto > s->next) { s->next = upto; }
 }
 
-// Longest match for position ip that is longer than `longest`, or `longest`
+// longest match for position ip that is longer than `longest`, or `longest`
 // itself when there is none.
 fn plz_hc_find(s: PlzHc*, ip: int64, longest: int64) -> int64 {
   plz_hc_insert(s, ip);
@@ -91,7 +91,10 @@ export fn plz_hc_compress(src: uint8*, n: int64, level: int32, dst: uint8*) -> i
   var ip: int64 = 0;
   while (ip <= mflimit) {
     var len: int64 = plz_hc_find(&s, ip, 3);
-    if (len < 4) { ip = ip + 1; continue; }
+    if (len < 4) {
+      ip = ip + 1;
+      continue;
+    }
     var ref: int64 = s.ref;
     while (ip + 1 <= mflimit) {
       var len2: int64 = plz_hc_find(&s, ip + 1, len);

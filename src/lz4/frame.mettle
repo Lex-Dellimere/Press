@@ -19,7 +19,7 @@ fn plz_hdr_check(desc: uint8*, n: int64) -> uint8 {
   return (uint8)((press_xxh32(desc, n, 0) >> 8) & 255);
 }
 
-// Writes magic, flags, block size code, optional content size and the header
+// writes magic, flags, block size code, optional content size and the header
 // checksum. size < 0 means "do not store a content size".
 fn plz_write_header(out: PressBuf*, bd_id: int32, size: int64) -> int32 {
   var h: uint8[16];
@@ -50,13 +50,16 @@ fn plz_level(level: int32) -> int32 {
   return level;
 }
 
-/// Level 1 is fast, 2..12 search harder; 0 or less means 1.
+/// level 1 is fast and 2..12 search harder. 0 or less means 1.
 export fn press_lz4_compress(src: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
   if (n < 0 || out == 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }
   var lv: int32 = plz_level(level);
   var id: int32 = 4;
   var bsize: int64 = 65536;
-  while (id < 7 && bsize < n) { id = id + 1; bsize = bsize * 4; }
+  while (id < 7 && bsize < n) {
+    id = id + 1;
+    bsize = bsize * 4;
+  }
   press_buf_reserve(out, press_lz4_block_bound(n) + 24 * (n / bsize + 1) + 64);
   var rc: int32 = plz_write_header(out, id, n);
   var pos: int64 = 0;
@@ -70,7 +73,7 @@ export fn press_lz4_compress(src: uint8*, n: int64, level: int32, out: PressBuf*
   return plz_write_end(out, press_xxh32(src, n, 0));
 }
 
-/// Call press_lz4_enc_init before use.
+/// call press_lz4_enc_init before use.
 export struct PressLz4Enc {
   level: int32;
   state: int32;     // 0 not started, 1 header written, 2 finished
@@ -166,7 +169,7 @@ const PLZ_S_LSIZE: int32 = 8;     // legacy frame: block size
 const PLZ_S_LDATA: int32 = 9;     // legacy frame: block bytes
 const PLZ_S_ERROR: int32 = 10;    // an earlier call failed
 
-/// Call press_lz4_dec_init before use.
+/// call press_lz4_dec_init before use.
 export struct PressLz4Dec {
   state: int32;
   direct: int32;      // 1: decode straight into the caller's buffer (one shot)
@@ -174,9 +177,9 @@ export struct PressLz4Dec {
   flg: int32;
   bd: int32;
   linked: int32;
-  bchk: int32;        // blocks have checksums
-  cchk: int32;        // content checksum present
-  stored: int32;      // the current block is stored
+  bchk: int32;
+  cchk: int32;
+  stored: int32;
   csize_set: int32;
   need: int64;        // bytes the current state wants
   have: int64;        // bytes collected so far in acc
@@ -184,9 +187,9 @@ export struct PressLz4Dec {
   blockmax: int64;
   bsize: int64;
   csize: int64;       // content size from the header
-  produced: int64;    // bytes this frame has produced
+  produced: int64;
   frame_start: int64; // out->len when the frame began (direct mode)
-  frames: int64;      // frames completed
+  frames: int64;
   hint: int64;        // one shot: the input length, for sizing the output
   acc: PressBuf;
   win: PressBuf;      // history plus the block being decoded (stream mode)
@@ -256,7 +259,7 @@ fn plz_step_hdr2(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 
     var v: uint64 = press_rd64(b);
     if (v > 0x7FFFFFFFFFFFFFFF) { return PRESS_E_DATA; }
     d->csize = (int64)v;
-    // One shot: make room for the whole output in one step, when the claim
+    // one shot: make room for the whole output in one step, when the claim
     // is believable (nothing expands more than 255 times).
     if (d->direct != 0 && d->csize <= d->hint * 255 && d->csize < 0x80000000) {
       press_buf_reserve(out, d->csize + 16);
@@ -392,7 +395,9 @@ fn plz_step(d: PressLz4Dec*, b: uint8*, n: int64, out: PressBuf*) -> int32 {
         return plz_step(d, b, 4, out);
       }
       d->bsize = (int64)v;
-      if (d->bsize == 0 || d->bsize > press_lz4_block_bound(PLZ_LEGACY_BLOCK)) { return PRESS_E_DATA; }
+      if (d->bsize == 0 || d->bsize > press_lz4_block_bound(PLZ_LEGACY_BLOCK)) {
+        return PRESS_E_DATA;
+      }
       d->state = PLZ_S_LDATA;
       d->need = d->bsize;
       return PRESS_OK;
@@ -450,7 +455,7 @@ export fn press_lz4_dec_feed(d: PressLz4Dec*, p: uint8*, n: int64, out: PressBuf
   return rc;
 }
 
-/// Returns PRESS_OK only when it stopped at the end of a frame, and
+/// returns PRESS_OK only when it stopped at the end of a frame, and
 /// PRESS_E_TRUNC when it stopped inside one (or had no frame).
 export fn press_lz4_dec_finish(d: PressLz4Dec*) -> int32 {
   if (d == 0) { return PRESS_E_ARG; }
@@ -461,7 +466,7 @@ export fn press_lz4_dec_finish(d: PressLz4Dec*) -> int32 {
   return PRESS_E_TRUNC;
 }
 
-/// Set out->limit first when the input is not trusted.
+/// set out->limit first when the input is not trusted.
 export fn press_lz4_decompress(src: uint8*, n: int64, out: PressBuf*) -> int32 {
   if (n < 0 || out == 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }
   var d: PressLz4Dec;

@@ -2,7 +2,10 @@ import "mbuild/api";
 
 fn project() {
   mb_package("press", "0.1.0");
-  mb_meta("description", "fast compression in pure Mettle: DEFLATE, zlib, gzip, Zstandard, LZ4, CRC32, Adler-32, xxHash");
+  mb_meta(
+    "description",
+    "fast compression in pure Mettle: DEFLATE, zlib, gzip, Zstandard, LZ4, CRC32, Adler-32, xxHash"
+  );
   mb_meta("license", "Apache-2.0");
   mb_meta("repository", "https://github.com/Lex-Dellimere/Press");
   mb_import_root("src");

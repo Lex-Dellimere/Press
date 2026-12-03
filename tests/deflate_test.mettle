@@ -45,7 +45,10 @@ fn main() -> int32 {
     press_buf_free(&c);
   }
   var sizes: int64[8] = [2, 3, 4, 5, 257, 32768, 32769, 65536];
-  for si in 0..8 { round("size {sizes[si]}", b.data + mark, sizes[si], 6); round("size {sizes[si]} l1", b.data + mark, sizes[si], 1); }
+  for si in 0..8 {
+    round("size {sizes[si]}", b.data + mark, sizes[si], 6);
+    round("size {sizes[si]} l1", b.data + mark, sizes[si], 1);
+  }
   if (t_have("gzip")) {
     t_write_file("build/tmp/def.bin", b.data, b.len);
     var lvs: int32[4] = [1, 4, 6, 9];
@@ -53,7 +56,10 @@ fn main() -> int32 {
       var c: PressBuf;
       press_gzip_compress(b.data, b.len, lvs[li], &c);
       t_write_file("build/tmp/def.gz", c.data, c.len);
-      t_ok("gzip -t l{lvs[li]}", t_sh("gzip -t build/tmp/def.gz && gzip -dc build/tmp/def.gz | cmp -s - build/tmp/def.bin"));
+      t_ok(
+        "gzip -t l{lvs[li]}",
+        t_sh("gzip -t build/tmp/def.gz && gzip -dc build/tmp/def.gz | cmp -s - build/tmp/def.bin")
+      );
       press_buf_free(&c);
     }
   }

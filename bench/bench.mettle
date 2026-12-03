@@ -1,4 +1,4 @@
-// Benchmark: Press against the gzip, zstd and lz4 command-line tools.
+// benchmark: Press against the gzip, zstd and lz4 command-line tools.
 
 import "std/io";
 import "std/mem";
@@ -11,7 +11,10 @@ fn bn_read(path: string, b: PressBuf*) -> bool {
   var fp: cstring = fopen(cstr(path, &malloc), "rb");
   if (fp == 0) { return false; }
   while (true) {
-    if (press_buf_reserve(b, 1048576) != 0) { fclose(fp); return false; }
+    if (press_buf_reserve(b, 1048576) != 0) {
+      fclose(fp);
+      return false;
+    }
     var got: int64 = fread((cstring)(b->data + b->len), 1, 1048576, fp);
     b->len = b->len + got;
     if (got < 1048576) { break; }
@@ -95,7 +98,10 @@ fn bn_row(kind: int32, level: int32, path: string, src: PressBuf*, tool: string,
     var t0: int64 = bench_time_us();
     var rc: int32 = bn_comp(kind, src->data, src->len, level, &c);
     var t1: int64 = bench_time_us();
-    if (rc != 0) { println("  compress failed: {press_error_text(rc)}"); return; }
+    if (rc != 0) {
+      println("  compress failed: {press_error_text(rc)}");
+      return;
+    }
     press_buf_clear(&o);
     var t2: int64 = bench_time_us();
     rc = bn_decomp(kind, c.data, c.len, &o);
@@ -114,7 +120,8 @@ fn bn_row(kind: int32, level: int32, path: string, src: PressBuf*, tool: string,
     var tc: PressBuf;
     bn_read(bn_tool_out(kind), &tc);
     var dt: int64 = bn_time_tool(bn_tool_cmd(kind, level, path, true));
-    line = line + "| " + bn_pad("{tc.len}", 12) + bn_pad(bn_mbs(src->len, ct), 9) + bn_mbs(src->len, dt);
+    line = line + "| " + bn_pad("{tc.len}", 12) + bn_pad(bn_mbs(src->len, ct), 9) +
+        bn_mbs(src->len, dt);
     press_buf_free(&tc);
   }
   println(line);
@@ -124,11 +131,14 @@ fn bn_row(kind: int32, level: int32, path: string, src: PressBuf*, tool: string,
 
 fn bn_file(path: string) {
   var src: PressBuf;
-  if (!bn_read(path, &src)) { println("cannot read {path}"); return; }
+  if (!bn_read(path, &src)) {
+    println("cannot read {path}");
+    return;
+  }
   println("");
   println("{path}: {src.len} bytes");
-  println("  " + bn_pad("codec", 10) + bn_pad("press size", 12) + bn_pad("comp", 9) + bn_pad("decomp", 9)
-    + "| " + bn_pad("tool size", 12) + bn_pad("comp", 9) + "decomp   (MB/s)");
+  println("  " + bn_pad("codec", 10) + bn_pad("press size", 12) + bn_pad("comp", 9) +
+    bn_pad("decomp", 9) + "| " + bn_pad("tool size", 12) + bn_pad("comp", 9) + "decomp   (MB/s)");
   var hg: bool = bn_have("gzip");
   var hz: bool = bn_have("zstd");
   var hl: bool = bn_have("lz4");
@@ -148,7 +158,9 @@ fn main(argc: int32, argv: cstring*) -> int32 {
     return 0;
   }
   bn_sh("cat src/*.mettle src/*/*.mettle tests/*.mettle > build/bench/press-src.txt");
-  bn_sh("cat build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt > build/bench/src4.txt");
+  bn_sh(
+    "cat build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt build/bench/press-src.txt > build/bench/src4.txt"
+  );
   bn_file("build/bench/src4.txt");
   if (bn_sh("cp \"$(command -v mettle || echo $METTLE)\" build/bench/mettle.bin 2>/dev/null") == 0) {
     bn_file("build/bench/mettle.bin");

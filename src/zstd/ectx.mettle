@@ -1,4 +1,4 @@
-// Encoder context: level parameters, window, hash tables and sequence store.
+// encoder context: level parameters, window, hash tables and sequence store.
 
 import "std/mem";
 import "../core/status";
@@ -17,7 +17,7 @@ export const PZS_S_OPT: int32 = 6;
 
 export const PZS_SEQ_CAP: int64 = 43800;
 
-// Per level: window log, chain log, hash log, search log, min match, target
+// per level: window log, chain log, hash log, search log, min match, target
 // length, strategy.
 const LEVELS: int32[161] = [
   19, 12, 13, 1, 6, 1, 1,      // 0 is not used
@@ -95,10 +95,13 @@ export struct PzsEnc {
   xx: PressXxh64;
 }
 
-/// Fills the level parameters. src_size is the input size, or -1.
+/// fills the level parameters. src_size is the input size, or -1.
 export fn pzs_enc_params(e: PzsEnc*, level: int32, src_size: int64) {
   var lv: int32 = level;
-  if (lv <= 0) { lv = 3; if (level < 0) { lv = 1; } }
+  if (lv <= 0) {
+    lv = 3;
+    if (level < 0) { lv = 1; }
+  }
   if (lv > 22) { lv = 22; }
   var at: int32 = lv * 7;
   e->level = lv;
@@ -110,7 +113,7 @@ export fn pzs_enc_params(e: PzsEnc*, level: int32, src_size: int64) {
   e->tlen = LEVELS[at + 5];
   e->strat = LEVELS[at + 6];
   if (src_size >= 0) {
-    // A window bigger than the input buys nothing.
+    // a window bigger than the input buys nothing.
     var need: int32 = 10;
     while (need < 30 && ((int64)1 << (int64)need) < src_size) { need = need + 1; }
     if (e->wlog > need) { e->wlog = need; }
@@ -142,7 +145,8 @@ export fn pzs_enc_alloc(e: PzsEnc*) -> int32 {
   e->codes = (uint8*)malloc(PZS_SEQ_CAP * 3);
   e->scap = PZS_BLOCK_MAX * 2 + 4096;
   e->scratch = (uint8*)malloc(e->scap);
-  if (e->ht == 0 || e->lit == 0 || e->sll == 0 || e->sml == 0 || e->sob == 0 || e->codes == 0 || e->scratch == 0) {
+  if (e->ht == 0 || e->lit == 0 || e->sll == 0 || e->sml == 0 || e->sob == 0 || e->codes == 0 ||
+      e->scratch == 0) {
     return PRESS_E_MEM;
   }
   for i in 0..64 {
@@ -183,7 +187,7 @@ export fn pzs_enc_delete(e: PzsEnc*) {
   free(e);
 }
 
-/// Length of the common prefix of b[a ..] and b[m ..], stopping at lim.
+/// length of the common prefix of b[a ..] and b[m ..], stopping at lim.
 @inline export fn pzs_count(b: uint8*, a: int64, m: int64, lim: int64) -> int64 {
   var k: int64 = 0;
   while (a + k + 8 <= lim) {
@@ -195,27 +199,49 @@ export fn pzs_enc_delete(e: PzsEnc*) {
   return k;
 }
 
-/// Hash of the first mls bytes (4 to 8) at p, hlog bits.
+/// hash of the first mls bytes (4 to 8) at p, hlog bits.
 @inline export fn pzs_hash(p: uint8*, mls: int32, hlog: int32) -> uint64 {
   var v: uint64 = press_rd64(p) << (uint64)(64 - 8 * mls);
   return (v * (uint64)0xCF1BBCDCB7A56463) >> (uint64)(64 - hlog);
 }
 
-/// Updates the repeat offsets rep[0..3] for a match at distance o after ll
-/// literals, the way the decoder does, and returns the offset code (1 to 3 for
-/// a repeat, o + 3 otherwise).
+/// updates rep[0..3] for a match at distance o after ll literals as the decoder does, and
+/// returns the offset code (1 to 3 for a repeat, o + 3 otherwise).
 @inline export fn pzs_rep_update(rep: uint32*, o: uint32, ll: int64) -> uint32 {
   var r0: uint32 = rep[0];
   var r1: uint32 = rep[1];
   var r2: uint32 = rep[2];
   if (ll > 0) {
     if (o == r0) { return 1; }
-    if (o == r1) { rep[1] = r0; rep[0] = o; return 2; }
-    if (o == r2) { rep[2] = r1; rep[1] = r0; rep[0] = o; return 3; }
+    if (o == r1) {
+      rep[1] = r0;
+      rep[0] = o;
+      return 2;
+    }
+    if (o == r2) {
+      rep[2] = r1;
+      rep[1] = r0;
+      rep[0] = o;
+      return 3;
+    }
   } else {
-    if (o == r1) { rep[1] = r0; rep[0] = o; return 1; }
-    if (o == r2) { rep[2] = r1; rep[1] = r0; rep[0] = o; return 2; }
-    if (o == r0 - 1) { rep[2] = r1; rep[1] = r0; rep[0] = o; return 3; }
+    if (o == r1) {
+      rep[1] = r0;
+      rep[0] = o;
+      return 1;
+    }
+    if (o == r2) {
+      rep[2] = r1;
+      rep[1] = r0;
+      rep[0] = o;
+      return 2;
+    }
+    if (o == r0 - 1) {
+      rep[2] = r1;
+      rep[1] = r0;
+      rep[0] = o;
+      return 3;
+    }
   }
   rep[2] = r1;
   rep[1] = r0;

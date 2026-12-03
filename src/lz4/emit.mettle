@@ -1,11 +1,11 @@
-// Match counting and sequence output shared by the LZ4 block compressors.
+// match counting and sequence output shared by the LZ4 block compressors.
 
 import "std/mem";
 import "../core/buf";
 
 const PLZ_DEBRUIJN: uint64 = 0x03f79d71b4cb0a89;
 
-// Table that turns a de Bruijn product into "index of the lowest set bit / 8".
+// table that turns a de Bruijn product into "index of the lowest set bit / 8".
 fn plz_make_ctz() -> uint8[64] {
   var t: uint8[64];
   for i in 0..64 {
@@ -34,9 +34,17 @@ const PLZ_CTZ: uint8[64] = plz_make_ctz();
   return i;
 }
 
-/// May write up to 7 bytes past the literals; the block bound leaves room.
+/// may write up to 7 bytes past the literals. the block bound leaves room.
 /// mlen counts all match bytes (at least 4).
-@inline export fn plz_emit(dst: uint8*, op0: int64, src: uint8*, lit: int64, litlen: int64, offset: int64, mlen: int64) -> int64 {
+@inline export fn plz_emit(
+  dst: uint8*,
+  op0: int64,
+  src: uint8*,
+  lit: int64,
+  litlen: int64,
+  offset: int64,
+  mlen: int64
+) -> int64 {
   var op: int64 = op0;
   var tpos: int64 = op;
   op = op + 1;
@@ -44,7 +52,11 @@ const PLZ_CTZ: uint8[64] = plz_make_ctz();
   if (litlen >= 15) {
     tok = 0xF0;
     var l: int64 = litlen - 15;
-    while (l >= 255) { dst[op] = 255; op = op + 1; l = l - 255; }
+    while (l >= 255) {
+      dst[op] = 255;
+      op = op + 1;
+      l = l - 255;
+    }
     dst[op] = (uint8)l;
     op = op + 1;
   } else {
@@ -62,7 +74,11 @@ const PLZ_CTZ: uint8[64] = plz_make_ctz();
   if (ml >= 15) {
     tok = tok | 15;
     var m: int64 = ml - 15;
-    while (m >= 255) { dst[op] = 255; op = op + 1; m = m - 255; }
+    while (m >= 255) {
+      dst[op] = 255;
+      op = op + 1;
+      m = m - 255;
+    }
     dst[op] = (uint8)m;
     op = op + 1;
   } else {
@@ -79,7 +95,11 @@ export fn plz_emit_last(dst: uint8*, op0: int64, src: uint8*, start: int64, n: i
     dst[op] = 0xF0;
     op = op + 1;
     var l: int64 = litlen - 15;
-    while (l >= 255) { dst[op] = 255; op = op + 1; l = l - 255; }
+    while (l >= 255) {
+      dst[op] = 255;
+      op = op + 1;
+      l = l - 255;
+    }
     dst[op] = (uint8)l;
     op = op + 1;
   } else {

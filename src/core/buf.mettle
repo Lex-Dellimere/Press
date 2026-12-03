@@ -5,17 +5,17 @@ import "status";
 
 export struct PressBuf {
   data: uint8*;
-  len: int64;     // bytes in use
-  cap: int64;     // bytes allocated
-  limit: int64;   // most bytes len may reach; 0 means no limit
+  len: int64;
+  cap: int64;
+  limit: int64;   // most bytes len may reach, 0 for no limit
 }
 
-/// Sets the most bytes the buffer may hold (0 for no limit).
+/// sets the most bytes the buffer may hold (0 for no limit).
 export fn press_buf_limit(b: PressBuf*, limit: int64) {
   b->limit = limit;
 }
 
-/// Frees the memory and leaves the buffer empty. The limit stays.
+/// frees the memory and leaves the buffer empty. the limit stays.
 export fn press_buf_free(b: PressBuf*) {
   if (b->data != 0) { free(b->data); }
   b->data = (uint8*)0;
@@ -27,7 +27,7 @@ export fn press_buf_clear(b: PressBuf*) {
   b->len = 0;
 }
 
-/// Makes room for at least `extra` more bytes. Returns PRESS_E_LIMIT when that
+/// makes room for at least `extra` more bytes. returns PRESS_E_LIMIT when that
 /// passes the limit and PRESS_E_MEM when memory runs out.
 export fn press_buf_reserve(b: PressBuf*, extra: int64) -> int32 {
   if (extra < 0) { return PRESS_E_ARG; }
@@ -45,7 +45,7 @@ export fn press_buf_reserve(b: PressBuf*, extra: int64) -> int32 {
   return PRESS_OK;
 }
 
-/// Like press_buf_reserve, but asks for `want` bytes and settles for `need`
+/// like press_buf_reserve, but asks for `want` bytes and settles for `need`
 /// when the limit is in the way.
 export fn press_buf_reserve_soft(b: PressBuf*, need: int64, want: int64) -> int32 {
   if (b->len + want <= b->cap) { return PRESS_OK; }
@@ -74,7 +74,7 @@ export fn press_buf_push(b: PressBuf*, v: uint8) -> int32 {
   return PRESS_OK;
 }
 
-// Little-endian loads and stores. x86-64 and ARM64 both allow unaligned
+// little-endian loads and stores. x86-64 and ARM64 both allow unaligned
 // access, so these are single instructions.
 @inline export fn press_rd16(p: uint8*) -> uint32 { return (uint32)*(uint16*)p; }
 @inline export fn press_rd32(p: uint8*) -> uint32 { return *(uint32*)p; }
@@ -91,9 +91,8 @@ export fn press_buf_put32(b: PressBuf*, v: uint32) -> int32 {
   return PRESS_OK;
 }
 
-// Count of trailing zero bits in a nonzero 64-bit value, by de Bruijn
-// multiply (Mettle has no ctz intrinsic). Used to find where two
-// 8-byte words first differ.
+// trailing zero bits of a nonzero 64-bit value by de Bruijn multiply (Mettle has no ctz),
+// used to find where two 8-byte words first differ.
 fn press_ctz_make() -> uint8[64] {
   var t: uint8[64];
   var db: uint64 = 0x03F79D71B4CB0A89;

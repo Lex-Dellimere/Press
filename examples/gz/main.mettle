@@ -12,19 +12,35 @@ fn write_all(fp: cstring, b: PressBuf*) -> bool {
 }
 
 fn main(argc: int32, argv: cstring*) -> int32 {
-  if (argc < 2) { println("usage: gz [-d] FILE"); return 2; }
+  if (argc < 2) {
+    println("usage: gz [-d] FILE");
+    return 2;
+  }
   var decode: bool = false;
   var path: string = str_from_cstr(argv[1]);
-  if (path == "-d" && argc > 2) { decode = true; path = str_from_cstr(argv[2]); }
+  if (path == "-d" && argc > 2) {
+    decode = true;
+    path = str_from_cstr(argv[2]);
+  }
   var target: string = path + ".gz";
   if (decode) {
-    if (!str_ends_with(path, ".gz")) { println("gz: name must end in .gz"); return 2; }
+    if (!str_ends_with(path, ".gz")) {
+      println("gz: name must end in .gz");
+      return 2;
+    }
     target = str_slice(path, 0, (int64)path.length - 3);
   }
   var in: cstring = fopen(cstr(path, &malloc), "rb");
-  if (in == 0) { println("gz: cannot open {path}"); return 1; }
+  if (in == 0) {
+    println("gz: cannot open {path}");
+    return 1;
+  }
   var out: cstring = fopen(cstr(target, &malloc), "wb");
-  if (out == 0) { fclose(in); println("gz: cannot create {target}"); return 1; }
+  if (out == 0) {
+    fclose(in);
+    println("gz: cannot create {target}");
+    return 1;
+  }
   var chunk: uint8* = (uint8*)malloc(65536);
   var buf: PressBuf;
   var rc: int32 = 0;
@@ -44,11 +60,18 @@ fn main(argc: int32, argv: cstring*) -> int32 {
     else { rc = press_deflate_enc_finish(&enc, &buf); }
   }
   if (rc == PRESS_OK && !write_all(out, &buf)) { rc = PRESS_E_ARG; }
-  if (decode) { press_deflate_dec_free(&dec); } else { press_deflate_enc_free(&enc); }
+  if (decode) {
+    press_deflate_dec_free(&dec);
+  } else {
+    press_deflate_enc_free(&enc);
+  }
   press_buf_free(&buf);
   free(chunk);
   fclose(in);
   fclose(out);
-  if (rc != PRESS_OK) { println("gz: {press_error_text(rc)}"); return 1; }
+  if (rc != PRESS_OK) {
+    println("gz: {press_error_text(rc)}");
+    return 1;
+  }
   return 0;
 }

@@ -1,4 +1,4 @@
-// Block entropy coding: the literals section and the sequences section.
+// block entropy coding: the literals section and the sequences section.
 
 import "std/mem";
 import "../core/status";
@@ -11,8 +11,14 @@ import "ectx";
 fn lits_raw(dst: uint8*, src: uint8*, n: int64) -> int64 {
   var hs: int64 = 1;
   if (n < 32) { dst[0] = (uint8)(n << 3); }
-  else if (n < 4096) { press_wr16(dst, (uint32)((n << 4) | 4)); hs = 2; }
-  else { press_wr32(dst, (uint32)((n << 4) | 12)); hs = 3; }
+  else if (n < 4096) {
+    press_wr16(dst, (uint32)((n << 4) | 4));
+    hs = 2;
+  }
+  else {
+    press_wr32(dst, (uint32)((n << 4) | 12));
+    hs = 3;
+  }
   memcpy(dst + hs, src, n);
   return hs + n;
 }
@@ -21,15 +27,24 @@ fn enc_lits(e: PzsEnc*, dst: uint8*) -> int64 {
   var src: uint8* = e->lit;
   var n: int64 = e->nlit;
   e->huf_used_new = false;
-  if (n == 0) { dst[0] = 0; return 1; }
+  if (n == 0) {
+    dst[0] = 0;
+    return 1;
+  }
   var count: uint32[256];
   for i in 0..256 { count[i] = 0; }
   for i in 0..n { count[src[i]] = count[src[i]] + 1; }
   if ((int64)count[src[0]] == n && n > 2) {
     var rs: int64 = 1;
     if (n < 32) { dst[0] = (uint8)((n << 3) | 1); }
-    else if (n < 4096) { press_wr16(dst, (uint32)((n << 4) | 5)); rs = 2; }
-    else { press_wr32(dst, (uint32)((n << 4) | 13)); rs = 3; }
+    else if (n < 4096) {
+      press_wr16(dst, (uint32)((n << 4) | 5));
+      rs = 2;
+    }
+    else {
+      press_wr32(dst, (uint32)((n << 4) | 13));
+      rs = 3;
+    }
     dst[rs] = src[0];
     return rs + 1;
   }
@@ -53,7 +68,11 @@ fn enc_lits(e: PzsEnc*, dst: uint8*) -> int64 {
   var hc: PzsHufC* = &e->huf_new;
   var at: int64 = hs + tsz;
   var typ: int64 = 2;
-  if (useRep) { hc = &e->huf_prev; at = hs; typ = 3; }
+  if (useRep) {
+    hc = &e->huf_prev;
+    at = hs;
+    typ = 3;
+  }
   var cs: int64 = pzs_huf_encode(hc, src, n, dst + at, n, four);
   var minGain: int64 = (n >> 6) + 2;
   if (cs < 0 || (at - hs) + cs >= n - minGain) { return lits_raw(dst, src, n); }
@@ -85,11 +104,22 @@ fn enc_lits(e: PzsEnc*, dst: uint8*) -> int64 {
   return (uint8)(pzs_hb32(mb) + 36);
 }
 
-fn pick_table(e: PzsEnc*, t: int32, count: uint32*, nsym: int32, maxLog: int32, nseq: int64, dst: uint8*) -> int64 {
+fn pick_table(
+  e: PzsEnc*,
+  t: int32,
+  count: uint32*,
+  nsym: int32,
+  maxLog: int32,
+  nseq: int64,
+  dst: uint8*
+) -> int64 {
   var maxs: int32 = 0;
   var distinct: int32 = 0;
   for s in 0..nsym {
-    if (count[s] > 0) { maxs = s; distinct = distinct + 1; }
+    if (count[s] > 0) {
+      maxs = s;
+      distinct = distinct + 1;
+    }
   }
   if (distinct == 1 && nseq > 2) {
     e->fse_mode[t] = 1;
@@ -102,7 +132,10 @@ fn pick_table(e: PzsEnc*, t: int32, count: uint32*, nsym: int32, maxLog: int32, 
   if (e->fse_prev_ok[t]) {
     var pv: PzsFseC* = &e->fse_prev[t];
     var rc: int64 = pzs_fse_cost(count, maxs + 1, &pv->norm[0], pv->nsym, pv->log);
-    if (rc >= 0 && (best < 0 || rc < best)) { best = rc; mode = 3; }
+    if (rc >= 0 && (best < 0 || rc < best)) {
+      best = rc;
+      mode = 3;
+    }
   }
   var hsz: int64 = 0;
   if (distinct >= 2) {
@@ -118,7 +151,7 @@ fn pick_table(e: PzsEnc*, t: int32, count: uint32*, nsym: int32, maxLog: int32, 
     }
   }
   if (best < 0) {
-    // Only reachable with one symbol and nseq <= 2 outside the defaults.
+    // only reachable with one symbol and nseq <= 2 outside the defaults.
     e->fse_mode[t] = 1;
     dst[0] = (uint8)maxs;
     return 1;
@@ -183,14 +216,25 @@ fn enc_seq_bits(e: PzsEnc*, dst: uint8*, cap: int64) -> int64 {
   return pzs_bw_close(&bw);
 }
 
-/// Returns the size, or -1 when it would not fit in cap bytes.
+/// returns the size, or -1 when it would not fit in cap bytes.
 export fn pzs_enc_body(e: PzsEnc*, dst: uint8*, cap: int64) -> int64 {
   if (cap < e->nlit + 600) { return -1; }
   var at: int64 = enc_lits(e, dst);
   var n: int64 = e->nseq;
-  if (n < 128) { dst[at] = (uint8)n; at = at + 1; }
-  else if (n < 0x7F00) { dst[at] = (uint8)((n >> 8) + 128); dst[at + 1] = (uint8)n; at = at + 2; }
-  else { dst[at] = 255; press_wr16(dst + at + 1, (uint32)(n - 0x7F00)); at = at + 3; }
+  if (n < 128) {
+    dst[at] = (uint8)n;
+    at = at + 1;
+  }
+  else if (n < 0x7F00) {
+    dst[at] = (uint8)((n >> 8) + 128);
+    dst[at + 1] = (uint8)n;
+    at = at + 2;
+  }
+  else {
+    dst[at] = 255;
+    press_wr16(dst + at + 1, (uint32)(n - 0x7F00));
+    at = at + 3;
+  }
   e->fse_mode[0] = -1;
   e->fse_mode[1] = -1;
   e->fse_mode[2] = -1;
@@ -226,7 +270,7 @@ export fn pzs_enc_body(e: PzsEnc*, dst: uint8*, cap: int64) -> int64 {
   return at + bs;
 }
 
-/// Makes the entropy choices of the last pzs_enc_body call the state the
+/// makes the entropy choices of the last pzs_enc_body call the state the
 /// decoder will see (call it only when that block is written compressed).
 export fn pzs_enc_commit(e: PzsEnc*) {
   if (e->huf_used_new) {

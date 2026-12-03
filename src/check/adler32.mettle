@@ -3,7 +3,7 @@
 const PRESS_ADLER_MOD: uint32 = 65521;
 const PRESS_ADLER_NMAX: int64 = 5552;   // most bytes before the sums can overflow 32 bits
 
-/// Pass 1 as adler to start, or a previous result to continue.
+/// pass 1 as adler to start, or a previous result to continue.
 export fn press_adler32(adler: uint32, p: uint8*, n: int64) -> uint32 {
   var a: uint32 = adler & 65535;
   var b: uint32 = adler >> 16;

@@ -1,13 +1,12 @@
-// Helpers for the LZ4 tests: data generators and a frame builder.
+// helpers for the LZ4 tests: data generators and a frame builder.
 
 import "press/press";
 import "press/lz4/lz4";
 import "std/mem";
 import "tutil";
 
-/// Allocates n bytes (plus slack) and fills them with test data. kind: 0 zeros,
-/// 1 random, 2 text-like, 3 short repeating pattern, 4 text with random
-/// stretches, 5 slowly changing bytes.
+/// allocates n bytes (plus slack) of test data. kind: 0 zeros, 1 random, 2 text-like, 3 short
+/// repeating pattern, 4 text with random stretches, 5 slowly changing bytes.
 export fn tl_gen(kind: int32, n: int64, seed: uint64) -> uint8* {
   var p: uint8* = (uint8*)malloc(n + 16);
   memset(p, 0, n + 16);
@@ -16,19 +15,32 @@ export fn tl_gen(kind: int32, n: int64, seed: uint64) -> uint8* {
   var vl: int64 = (int64)voc.length;
   var i: int64 = 0;
   if (kind == 1) {
-    while (i < n) { p[i] = (uint8)(t_rand() >> 24); i = i + 1; }
+    while (i < n) {
+      p[i] = (uint8)(t_rand() >> 24);
+      i = i + 1;
+    }
   } else if (kind == 2 || kind == 4) {
     while (i < n) {
       if (kind == 4 && (t_rand() % 50) == 0) {
         var r: int64 = (int64)(t_rand() % 300);
         var e: int64 = i + r;
-        while (i < e && i < n) { p[i] = (uint8)(t_rand() >> 20); i = i + 1; }
+        while (i < e && i < n) {
+          p[i] = (uint8)(t_rand() >> 20);
+          i = i + 1;
+        }
       } else {
         var st: int64 = (int64)(t_rand() % (uint64)(vl - 12));
         var l: int64 = 2 + (int64)(t_rand() % 10);
         var k: int64 = 0;
-        while (k < l && i < n) { p[i] = voc.chars[st + k]; i = i + 1; k = k + 1; }
-        if ((t_rand() & 7) == 0 && i < n) { p[i] = (uint8)(48 + (t_rand() % 10)); i = i + 1; }
+        while (k < l && i < n) {
+          p[i] = voc.chars[st + k];
+          i = i + 1;
+          k = k + 1;
+        }
+        if ((t_rand() & 7) == 0 && i < n) {
+          p[i] = (uint8)(48 + (t_rand() % 10));
+          i = i + 1;
+        }
       }
     }
   } else if (kind == 3) {
@@ -49,9 +61,16 @@ export fn tl_gen(kind: int32, n: int64, seed: uint64) -> uint8* {
   return p;
 }
 
-/// Builds a frame by hand. flags: 1 linked blocks, 2 block checksums, 4 content
+/// builds a frame by hand. flags: 1 linked blocks, 2 block checksums, 4 content
 /// size, 8 content checksum. id is the block size code (4..7).
-export fn tl_build_frame(p: uint8*, n: int64, level: int32, id: int32, flags: int32, out: PressBuf*) -> int32 {
+export fn tl_build_frame(
+  p: uint8*,
+  n: int64,
+  level: int32,
+  id: int32,
+  flags: int32,
+  out: PressBuf*
+) -> int32 {
   var h: uint8[16];
   var q: uint8* = &h[0];
   press_wr32(q, 0x184D2204);
@@ -63,7 +82,10 @@ export fn tl_build_frame(p: uint8*, n: int64, level: int32, id: int32, flags: in
   q[4] = (uint8)flg;
   q[5] = (uint8)(id << 4);
   var hn: int64 = 6;
-  if ((flags & 4) != 0) { press_wr64(q + 6, (uint64)n); hn = 14; }
+  if ((flags & 4) != 0) {
+    press_wr64(q + 6, (uint64)n);
+    hn = 14;
+  }
   q[hn] = (uint8)((press_xxh32(q + 4, hn - 4, 0) >> 8) & 255);
   var rc: int32 = press_buf_append(out, q, hn + 1);
   var bs: int64 = (int64)1 << (uint64)(16 + 2 * (id - 4));
@@ -92,8 +114,8 @@ export fn tl_same(b: PressBuf*, p: uint8*, n: int64) -> bool {
   return memcmp(b->data, p, n) == 0;
 }
 
-/// Returns n usable bytes that end exactly where an inaccessible page starts,
-/// so any read or write past the end crashes the test. Free it with tl_unguard.
+/// returns n usable bytes that end exactly where an inaccessible page starts,
+/// so any read or write past the end crashes the test. free it with tl_unguard.
 export fn tl_guard(n: int64) -> uint8* {
   var pages: int64 = (n + 4095) / 4096;
   var total: int64 = (pages + 1) * 4096;

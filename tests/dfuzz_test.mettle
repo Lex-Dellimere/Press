@@ -1,4 +1,4 @@
-// Fuzzing the DEFLATE, zlib and gzip decoders: errors or output, never a crash.
+// fuzzing the DEFLATE, zlib and gzip decoders: errors or output, never a crash.
 import "press/press";
 import "press/deflate/inflate";
 import "press/deflate/deflate";
@@ -41,9 +41,12 @@ fn main() -> int32 {
   var ns: int64 = 0;
   var lvs: int32[4] = [0, 1, 6, 9];
   for li in 0..4 {
-    press_deflate_compress(src.data, src.len, lvs[li], &seeds[ns]); ns = ns + 1;
-    press_zlib_compress(src.data, 3000, lvs[li], &seeds[ns]); ns = ns + 1;
-    press_gzip_compress(src.data + 100, 9000, lvs[li], &seeds[ns]); ns = ns + 1;
+    press_deflate_compress(src.data, src.len, lvs[li], &seeds[ns]);
+    ns = ns + 1;
+    press_zlib_compress(src.data, 3000, lvs[li], &seeds[ns]);
+    ns = ns + 1;
+    press_gzip_compress(src.data + 100, 9000, lvs[li], &seeds[ns]);
+    ns = ns + 1;
   }
   var work: uint8* = (uint8*)malloc(200000);
   var runs: int64 = 0;

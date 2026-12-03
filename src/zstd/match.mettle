@@ -1,4 +1,4 @@
-// Match finders. Matches never start before `low` and never pass `end`.
+// match finders. matches never start before `low` and never pass `end`.
 
 import "std/mem";
 import "../core/buf";
@@ -18,7 +18,7 @@ import "ectx";
 
 fn imm_rep(e: PzsEnc*, ip0: int64, ilimit: int64, end: int64, low: int64) -> int64 {
   var ip: int64 = ip0;
-  // The test sits in the loop header: a release-build bug drops a
+  // the test sits in the loop header: a release-build bug drops a
   // `break` taken on a value that the loop body changes afterwards.
   while (ip <= ilimit && rep_ok(e, ip, e->srep[1], low)) {
     var r1: uint32 = e->srep[1];
@@ -29,7 +29,7 @@ fn imm_rep(e: PzsEnc*, ip0: int64, ilimit: int64, end: int64, low: int64) -> int
   return ip;
 }
 
-/// Fast single hash table parser (levels 1 and 2).
+/// fast single hash table parser (levels 1 and 2).
 export fn pzs_fast(e: PzsEnc*, s: int64, end: int64) {
   var b: uint8* = e->b;
   var ht: uint32* = e->ht;
@@ -54,7 +54,11 @@ export fn pzs_fast(e: PzsEnc*, s: int64, end: int64) {
     } else if (cand >= low && cand < ip && press_rd32(b + cand) == press_rd32(b + ip)) {
       ml = pzs_count(b, ip + 4, cand + 4, end) + 4;
       var c: int64 = cand;
-      while (start > anchor && c > low && b[start - 1] == b[c - 1]) { start = start - 1; c = c - 1; ml = ml + 1; }
+      while (start > anchor && c > low && b[start - 1] == b[c - 1]) {
+        start = start - 1;
+        c = c - 1;
+        ml = ml + 1;
+      }
       pzs_store(e, anchor, start - anchor, ip - cand, ml);
     } else {
       ip = ip + ((ip - anchor) >> 6) + 1;
@@ -72,7 +76,7 @@ export fn pzs_fast(e: PzsEnc*, s: int64, end: int64) {
   pzs_store_last(e, anchor, end);
 }
 
-/// Double hash table parser (levels 3 and 4).
+/// double hash table parser (levels 3 and 4).
 export fn pzs_dfast(e: PzsEnc*, s: int64, end: int64) {
   var b: uint8* = e->b;
   var hl: uint32* = e->ht;
@@ -123,7 +127,11 @@ export fn pzs_dfast(e: PzsEnc*, s: int64, end: int64) {
       }
       off = start - cand;
       var c: int64 = cand;
-      while (start > anchor && c > low && b[start - 1] == b[c - 1]) { start = start - 1; c = c - 1; ml = ml + 1; }
+      while (start > anchor && c > low && b[start - 1] == b[c - 1]) {
+        start = start - 1;
+        c = c - 1;
+        ml = ml + 1;
+      }
       pzs_store(e, anchor, start - anchor, off, ml);
     }
     ip = start + ml;
@@ -154,7 +162,7 @@ export fn pzs_dfast(e: PzsEnc*, s: int64, end: int64) {
   if (target > e->next_up) { e->next_up = target; }
 }
 
-/// Sets *off and returns the length (0 when shorter than 4).
+/// sets *off and returns the length (0 when shorter than 4).
 export fn pzs_chain_search(e: PzsEnc*, ip: int64, end: int64, low: int64, off: int64*) -> int64 {
   pzs_chain_insert(e, ip + 1);
   var b: uint8* = e->b;
@@ -207,7 +215,12 @@ export fn pzs_lazy(e: PzsEnc*, s: int64, end: int64, depth: int32) {
     if (!(isrep && depth == 0)) {
       var o2: int64 = 0;
       var ml2: int64 = pzs_chain_search(e, ip, end, low, &o2);
-      if (ml2 > ml) { ml = ml2; off = o2; start = ip; isrep = false; }
+      if (ml2 > ml) {
+        ml = ml2;
+        off = o2;
+        start = ip;
+        isrep = false;
+      }
     }
     if (ml < 4) {
       ip = ip + ((ip - anchor) >> 8) + 1;
@@ -221,28 +234,50 @@ export fn pzs_lazy(e: PzsEnc*, s: int64, end: int64, depth: int32) {
         if (rep_ok(e, ip, r0, low)) {
           var mr: int64 = pzs_count(b, ip + 4, ip + 4 - (int64)r0, end) + 4;
           if (mr * 3 > ml * 3 - (int64)pzs_hb32((uint32)oc) + 1) {
-            ml = mr; off = (int64)r0; start = ip; isrep = true; oc = 1;
+            ml = mr;
+            off = (int64)r0;
+            start = ip;
+            isrep = true;
+            oc = 1;
           }
         }
         var o3: int64 = 0;
         var m3: int64 = pzs_chain_search(e, ip, end, low, &o3);
-        if (m3 >= 4 && m3 * 4 - (int64)pzs_hb32((uint32)(o3 + 3)) > ml * 4 - (int64)pzs_hb32((uint32)oc) + 4) {
-          ml = m3; off = o3; start = ip; isrep = false;
+        if (m3 >= 4 &&
+            m3 * 4 - (int64)pzs_hb32((uint32)(o3 + 3)) > ml * 4 - (int64)pzs_hb32((uint32)oc) + 4) {
+          ml = m3;
+          off = o3;
+          start = ip;
+          isrep = false;
           continue;
         }
         if (depth == 2 && ip < ilimit) {
           ip = ip + 1;
-          if (isrep) { oc = 1; } else { oc = off + 3; }
+          if (isrep) {
+            oc = 1;
+          } else {
+            oc = off + 3;
+          }
           if (rep_ok(e, ip, r0, low)) {
             var mr2: int64 = pzs_count(b, ip + 4, ip + 4 - (int64)r0, end) + 4;
             if (mr2 * 4 > ml * 4 - (int64)pzs_hb32((uint32)oc) + 1) {
-              ml = mr2; off = (int64)r0; start = ip; isrep = true; oc = 1;
+              ml = mr2;
+              off = (int64)r0;
+              start = ip;
+              isrep = true;
+              oc = 1;
             }
           }
           var o4: int64 = 0;
           var m4: int64 = pzs_chain_search(e, ip, end, low, &o4);
-          if (m4 >= 4 && m4 * 4 - (int64)pzs_hb32((uint32)(o4 + 3)) > ml * 4 - (int64)pzs_hb32((uint32)oc) + 7) {
-            ml = m4; off = o4; start = ip; isrep = false;
+          if (
+            m4 >= 4 &&
+            m4 * 4 - (int64)pzs_hb32((uint32)(o4 + 3)) > ml * 4 - (int64)pzs_hb32((uint32)oc) + 7
+          ) {
+            ml = m4;
+            off = o4;
+            start = ip;
+            isrep = false;
             continue;
           }
         }

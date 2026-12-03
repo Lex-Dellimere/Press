@@ -1,4 +1,4 @@
-// Shared helpers for the test programs.
+// shared helpers for the test programs.
 
 import "std/io";
 import "std/mem";
@@ -42,9 +42,12 @@ export fn t_eqx(name: string, got: uint64, want: uint64) {
   }
 }
 
-// A simple fast PRNG (xorshift64*) so tests are repeatable.
+// a simple fast PRNG (xorshift64*) so tests are repeatable.
 var g_rng: uint64 = 88172645463325252;
-export fn t_seed(s: uint64) { g_rng = s; if (g_rng == 0) { g_rng = 1; } }
+export fn t_seed(s: uint64) {
+  g_rng = s;
+  if (g_rng == 0) { g_rng = 1; }
+}
 export fn t_rand() -> uint64 {
   g_rng = g_rng ^ (g_rng >> 12);
   g_rng = g_rng ^ (g_rng << 25);
@@ -70,12 +73,15 @@ export fn t_write_file(path: string, p: uint8*, n: int64) -> bool {
   return w == n;
 }
 
-// Returns false if it cannot be opened.
+// returns false if it cannot be opened.
 export fn t_read_file(path: string, b: PressBuf*) -> bool {
   var fp: cstring = fopen(cstr(path, &malloc), "rb");
   if (fp == 0) { return false; }
   while (true) {
-    if (press_buf_reserve(b, 65536) != 0) { fclose(fp); return false; }
+    if (press_buf_reserve(b, 65536) != 0) {
+      fclose(fp);
+      return false;
+    }
     var got: int64 = fread((cstring)(b->data + b->len), 1, 65536, fp);
     b->len = b->len + got;
     if (got < 65536) { break; }
@@ -113,12 +119,21 @@ export fn t_text(b: PressBuf*, n: int64) {
     var r: uint64 = t_rand();
     var w: int64 = (int64)((r & 255) * ((r >> 8) & 255) * (uint64)nw >> 16);
     for k in 0..lens[w] {
-      if (b->len < end) { b->data[b->len] = words.chars[starts[w] + k]; b->len = b->len + 1; }
+      if (b->len < end) {
+        b->data[b->len] = words.chars[starts[w] + k];
+        b->len = b->len + 1;
+      }
     }
     col = col + lens[w] + 1;
     var c: uint8 = 32;
     if (((r >> 20) & 15) == 0) { c = 44; }
-    if (col > 70) { c = 10; col = 0; }
-    if (b->len < end) { b->data[b->len] = c; b->len = b->len + 1; }
+    if (col > 70) {
+      c = 10;
+      col = 0;
+    }
+    if (b->len < end) {
+      b->data[b->len] = c;
+      b->len = b->len + 1;
+    }
   }
 }

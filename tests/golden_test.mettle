@@ -1,4 +1,4 @@
-// The Zstandard reference's golden files in tests/vectors/zstd.
+// the Zstandard reference's golden files in tests/vectors/zstd.
 import "press/press";
 import "tutil";
 import "std/mem";
@@ -7,7 +7,10 @@ import "std/io";
 fn decode_ok(name: string, want_len: int64) {
   var c: PressBuf;
   var path: string = "tests/vectors/zstd/golden-decompression/" + name;
-  if (!t_read_file(path, &c)) { t_ok(name + " read", false); return; }
+  if (!t_read_file(path, &c)) {
+    t_ok(name + " read", false);
+    return;
+  }
   var o: PressBuf;
   t_eq(name + " rc", (int64)press_zstd_decompress(c.data, c.len, &o), 0);
   t_eq(name + " len", o.len, want_len);
@@ -15,7 +18,10 @@ fn decode_ok(name: string, want_len: int64) {
     t_sh("zstd -q -dc " + path + " > build/tmp/golden.out");
     var w: PressBuf;
     t_read_file("build/tmp/golden.out", &w);
-    t_ok(name + " same as zstd", w.len == o.len && (o.len == 0 || memcmp(w.data, o.data, o.len) == 0));
+    t_ok(
+      name + " same as zstd",
+      w.len == o.len && (o.len == 0 || memcmp(w.data, o.data, o.len) == 0)
+    );
     press_buf_free(&w);
   }
   press_buf_free(&c);
@@ -24,7 +30,10 @@ fn decode_ok(name: string, want_len: int64) {
 
 fn decode_bad(name: string) {
   var c: PressBuf;
-  if (!t_read_file("tests/vectors/zstd/golden-decompression-errors/" + name, &c)) { t_ok(name + " read", false); return; }
+  if (!t_read_file("tests/vectors/zstd/golden-decompression-errors/" + name, &c)) {
+    t_ok(name + " read", false);
+    return;
+  }
   var o: PressBuf;
   t_ok(name + " rejected", press_zstd_decompress(c.data, c.len, &o) < 0);
   var d: PressZstdDec;
@@ -39,7 +48,10 @@ fn decode_bad(name: string) {
 
 fn encode(name: string) {
   var src: PressBuf;
-  if (!t_read_file("tests/vectors/zstd/golden-compression/" + name, &src)) { t_ok(name + " read", false); return; }
+  if (!t_read_file("tests/vectors/zstd/golden-compression/" + name, &src)) {
+    t_ok(name + " read", false);
+    return;
+  }
   var lvs: int32[5] = [1, 3, 9, 19, 22];
   for li in 0..5 {
     var c: PressBuf;
@@ -50,7 +62,10 @@ fn encode(name: string) {
     if (t_have("zstd")) {
       t_write_file("build/tmp/golden.zst", c.data, c.len);
       t_write_file("build/tmp/golden.in", src.data, src.len);
-      t_ok(name + " l{lvs[li]} zstd reads it", t_sh("zstd -q -dc build/tmp/golden.zst | cmp -s - build/tmp/golden.in"));
+      t_ok(
+        name + " l{lvs[li]} zstd reads it",
+        t_sh("zstd -q -dc build/tmp/golden.zst | cmp -s - build/tmp/golden.in")
+      );
     }
     press_buf_free(&c);
     press_buf_free(&o);

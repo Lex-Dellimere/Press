@@ -1,4 +1,4 @@
-// Streaming DEFLATE, zlib and gzip: any split of the input matches one shot.
+// streaming DEFLATE, zlib and gzip: any split of the input matches one shot.
 import "press/press";
 import "press/deflate/inflate";
 import "press/deflate/deflate";
@@ -8,7 +8,7 @@ import "tutil";
 import "std/mem";
 import "std/io";
 
-// Feeds src to a decoder in random pieces (1 byte each when tiny is set).
+// feeds src to a decoder in random pieces (1 byte each when tiny is set).
 fn dec_split(fmt: int32, src: PressBuf*, out: PressBuf*, tiny: bool) -> int32 {
   var d: PressDeflateDec;
   press_deflate_dec_init(&d, fmt);
@@ -62,9 +62,15 @@ fn main() -> int32 {
       if (o.len == b.len) { t_ok(name + " same", memcmp(o.data, b.data, b.len) == 0); }
       press_buf_clear(&o);
       var o2: PressBuf;
-      if (fmts[fi] == PRESS_FMT_GZIP) { t_eq(name + " one-shot", (int64)press_gzip_decompress(c.data, c.len, &o2), 0); }
-      if (fmts[fi] == PRESS_FMT_ZLIB) { t_eq(name + " one-shot", (int64)press_zlib_decompress(c.data, c.len, &o2), 0); }
-      if (fmts[fi] == PRESS_FMT_RAW) { t_eq(name + " one-shot", (int64)press_deflate_decompress(c.data, c.len, &o2), 0); }
+      if (fmts[fi] == PRESS_FMT_GZIP) {
+        t_eq(name + " one-shot", (int64)press_gzip_decompress(c.data, c.len, &o2), 0);
+      }
+      if (fmts[fi] == PRESS_FMT_ZLIB) {
+        t_eq(name + " one-shot", (int64)press_zlib_decompress(c.data, c.len, &o2), 0);
+      }
+      if (fmts[fi] == PRESS_FMT_RAW) {
+        t_eq(name + " one-shot", (int64)press_deflate_decompress(c.data, c.len, &o2), 0);
+      }
       t_eq(name + " one-shot len", o2.len, b.len);
       press_buf_free(&o2);
       press_buf_free(&o);

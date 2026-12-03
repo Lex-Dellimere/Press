@@ -126,9 +126,12 @@ export fn press_xxh64(p: uint8*, n: int64, seed: uint64) -> uint64 {
   return px64_tail(h, p + i, n - i);
 }
 
-/// Zero it or call press_xxh32_init before use.
+/// zero it or call press_xxh32_init before use.
 export struct PressXxh32 {
-  v1: uint32; v2: uint32; v3: uint32; v4: uint32;
+  v1: uint32;
+  v2: uint32;
+  v3: uint32;
+  v4: uint32;
   seed: uint32;
   total: int64;
   mem: uint8[16];
@@ -156,12 +159,19 @@ export fn press_xxh32_update(s: PressXxh32*, p: uint8*, n: int64) {
   s->total = s->total + n;
   var i: int64 = 0;
   if (s->used > 0) {
-    while (s->used < 16 && i < n) { s->mem[s->used] = p[i]; s->used = s->used + 1; i = i + 1; }
+    while (s->used < 16 && i < n) {
+      s->mem[s->used] = p[i];
+      s->used = s->used + 1;
+      i = i + 1;
+    }
     if (s->used < 16) { return; }
     px32_stripe(s, &s->mem[0]);
     s->used = 0;
   }
-  var v1: uint32 = s->v1; var v2: uint32 = s->v2; var v3: uint32 = s->v3; var v4: uint32 = s->v4;
+  var v1: uint32 = s->v1;
+  var v2: uint32 = s->v2;
+  var v3: uint32 = s->v3;
+  var v4: uint32 = s->v4;
   while (i + 16 <= n) {
     v1 = px32_round(v1, press_rd32(p + i));
     v2 = px32_round(v2, press_rd32(p + i + 4));
@@ -169,8 +179,15 @@ export fn press_xxh32_update(s: PressXxh32*, p: uint8*, n: int64) {
     v4 = px32_round(v4, press_rd32(p + i + 12));
     i = i + 16;
   }
-  s->v1 = v1; s->v2 = v2; s->v3 = v3; s->v4 = v4;
-  while (i < n) { s->mem[s->used] = p[i]; s->used = s->used + 1; i = i + 1; }
+  s->v1 = v1;
+  s->v2 = v2;
+  s->v3 = v3;
+  s->v4 = v4;
+  while (i < n) {
+    s->mem[s->used] = p[i];
+    s->used = s->used + 1;
+    i = i + 1;
+  }
 }
 
 export fn press_xxh32_digest(s: PressXxh32*) -> uint32 {
@@ -184,9 +201,12 @@ export fn press_xxh32_digest(s: PressXxh32*) -> uint32 {
   return px32_tail(h, &s->mem[0], s->used);
 }
 
-/// Zero it or call press_xxh64_init before use.
+/// zero it or call press_xxh64_init before use.
 export struct PressXxh64 {
-  v1: uint64; v2: uint64; v3: uint64; v4: uint64;
+  v1: uint64;
+  v2: uint64;
+  v3: uint64;
+  v4: uint64;
   seed: uint64;
   total: int64;
   mem: uint8[32];
@@ -214,12 +234,19 @@ export fn press_xxh64_update(s: PressXxh64*, p: uint8*, n: int64) {
   s->total = s->total + n;
   var i: int64 = 0;
   if (s->used > 0) {
-    while (s->used < 32 && i < n) { s->mem[s->used] = p[i]; s->used = s->used + 1; i = i + 1; }
+    while (s->used < 32 && i < n) {
+      s->mem[s->used] = p[i];
+      s->used = s->used + 1;
+      i = i + 1;
+    }
     if (s->used < 32) { return; }
     px64_stripe(s, &s->mem[0]);
     s->used = 0;
   }
-  var v1: uint64 = s->v1; var v2: uint64 = s->v2; var v3: uint64 = s->v3; var v4: uint64 = s->v4;
+  var v1: uint64 = s->v1;
+  var v2: uint64 = s->v2;
+  var v3: uint64 = s->v3;
+  var v4: uint64 = s->v4;
   while (i + 32 <= n) {
     v1 = px64_round(v1, press_rd64(p + i));
     v2 = px64_round(v2, press_rd64(p + i + 8));
@@ -227,8 +254,15 @@ export fn press_xxh64_update(s: PressXxh64*, p: uint8*, n: int64) {
     v4 = px64_round(v4, press_rd64(p + i + 24));
     i = i + 32;
   }
-  s->v1 = v1; s->v2 = v2; s->v3 = v3; s->v4 = v4;
-  while (i < n) { s->mem[s->used] = p[i]; s->used = s->used + 1; i = i + 1; }
+  s->v1 = v1;
+  s->v2 = v2;
+  s->v3 = v3;
+  s->v4 = v4;
+  while (i < n) {
+    s->mem[s->used] = p[i];
+    s->used = s->used + 1;
+    i = i + 1;
+  }
 }
 
 export fn press_xxh64_digest(s: PressXxh64*) -> uint64 {

@@ -13,9 +13,19 @@ fn gen_text(p: uint8*, n: int64) {
     var a: int64 = (int64)((r >> 8) % (uint64)wl);
     if ((r & 3) != 0) { a = a / 4; }
     while (a > 0 && words.chars[a - 1] != 32) { a = a - 1; }
-    while (i < n && a < wl && words.chars[a] != 32) { p[i] = words.chars[a]; i = i + 1; a = a + 1; }
+    while (i < n && a < wl && words.chars[a] != 32) {
+      p[i] = words.chars[a];
+      i = i + 1;
+      a = a + 1;
+    }
     if (i < n) {
-      if ((r >> 40) % 13 == 0) { p[i] = 10; } else if ((r >> 40) % 11 == 0) { p[i] = 44; } else { p[i] = 32; }
+      if ((r >> 40) % 13 == 0) {
+        p[i] = 10;
+      } else if ((r >> 40) % 11 == 0) {
+        p[i] = 44;
+      } else {
+        p[i] = 32;
+      }
       i = i + 1;
     }
   }
@@ -31,10 +41,22 @@ fn gen_rep(p: uint8*, n: int64) {
     var r: uint64 = t_rand();
     var per: int64 = (int64)(r % 9) + 1;
     var run: int64 = (int64)((r >> 8) % 3000) + 1;
-    if ((r >> 30) % 5 == 0) { per = 1; run = run * 40; }
+    if ((r >> 30) % 5 == 0) {
+      per = 1;
+      run = run * 40;
+    }
     var base: int64 = i;
-    for k in 0..per { if (i < n) { p[i] = (uint8)(t_rand() >> 60); i = i + 1; } }
-    while (i < n && run > 0) { p[i] = p[i - per]; i = i + 1; run = run - 1; }
+    for k in 0..per {
+      if (i < n) {
+        p[i] = (uint8)(t_rand() >> 60);
+        i = i + 1;
+      }
+    }
+    while (i < n && run > 0) {
+      p[i] = p[i - per];
+      i = i + 1;
+      run = run - 1;
+    }
     if (i == base) { i = i + 1; }
   }
 }
@@ -134,7 +156,13 @@ fn test_edges() {
   var p: uint8* = (uint8*)malloc(n);
   var sizes: int64[8] = [131071, 131072, 131073, 262143, 262144, 262145, 393216, 400000];
   for kind in 0..3 {
-    if (kind == 0) { gen_text(p, n); } else if (kind == 1) { gen_random(p, n); } else { gen_rep(p, n); }
+    if (kind == 0) {
+      gen_text(p, n);
+    } else if (kind == 1) {
+      gen_random(p, n);
+    } else {
+      gen_rep(p, n);
+    }
     for i in 0..8 {
       round("edge", p, sizes[i], 1);
       round("edge", p, sizes[i], 4);
@@ -215,7 +243,11 @@ fn test_stream() {
   var cut: PressBuf;
   t_eq("cut", (int64)stream_dec(one.data, one.len - 3, 0, &cut), (int64)PRESS_E_TRUNC);
   var cut2: PressBuf;
-  t_eq("cut one-shot", (int64)press_zstd_decompress(one.data, one.len - 3, &cut2), (int64)PRESS_E_TRUNC);
+  t_eq(
+    "cut one-shot",
+    (int64)press_zstd_decompress(one.data, one.len - 3, &cut2),
+    (int64)PRESS_E_TRUNC
+  );
   t_eq("cut one-shot len", cut2.len, 0);
   press_buf_free(&cut);
   press_buf_free(&ms);
@@ -241,12 +273,20 @@ fn test_limits() {
   press_buf_limit(&d3, n);
   t_eq("limit exact", (int64)press_zstd_decompress(c.data, c.len, &d3), 0);
   var d4: PressBuf;
-  t_eq("window max", (int64)press_zstd_decompress_ex(c.data, c.len, &d4, 100000), (int64)PRESS_E_LIMIT);
+  t_eq(
+    "window max",
+    (int64)press_zstd_decompress_ex(c.data, c.len, &d4, 100000),
+    (int64)PRESS_E_LIMIT
+  );
   var z: PressZstdDec;
   press_zstd_dec_init(&z);
   z.window_max = 100000;
   var d5: PressBuf;
-  t_eq("window max stream", (int64)press_zstd_dec_feed(&z, c.data, c.len, &d5), (int64)PRESS_E_LIMIT);
+  t_eq(
+    "window max stream",
+    (int64)press_zstd_dec_feed(&z, c.data, c.len, &d5),
+    (int64)PRESS_E_LIMIT
+  );
   press_zstd_dec_free(&z);
   var dict: uint8[16] = [0x28, 0xB5, 0x2F, 0xFD, 0x21, 5, 7, 1, 0, 0, 0, 0, 0, 0, 0, 0];
   var d6: PressBuf;

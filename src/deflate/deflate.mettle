@@ -28,15 +28,63 @@ fn pdf_level(level: int32) -> PdfLevel {
   var p: PdfLevel;
   p.greedy = false;
   switch (level) {
-    case 1: { p.chain = 2;    p.nice = 16;  p.lazy = 0;   p.good = 0;  p.greedy = true; }
-    case 2: { p.chain = 6;    p.nice = 32;  p.lazy = 0;   p.good = 0;  p.greedy = true; }
-    case 3: { p.chain = 12;   p.nice = 48;  p.lazy = 0;   p.good = 0;  p.greedy = true; }
-    case 4: { p.chain = 12;   p.nice = 32;  p.lazy = 12;  p.good = 8; }
-    case 5: { p.chain = 24;   p.nice = 64;  p.lazy = 32;  p.good = 16; }
-    case 6: { p.chain = 64;   p.nice = 128; p.lazy = 64;  p.good = 16; }
-    case 7: { p.chain = 160;  p.nice = 160; p.lazy = 128; p.good = 32; }
-    case 8: { p.chain = 600;  p.nice = 258; p.lazy = 258; p.good = 32; }
-    default: { p.chain = 2400; p.nice = 258; p.lazy = 258; p.good = 64; }
+    case 1: {
+      p.chain = 2;
+      p.nice = 16;
+      p.lazy = 0;
+      p.good = 0;
+      p.greedy = true;
+    }
+    case 2: {
+      p.chain = 6;
+      p.nice = 32;
+      p.lazy = 0;
+      p.good = 0;
+      p.greedy = true;
+    }
+    case 3: {
+      p.chain = 12;
+      p.nice = 48;
+      p.lazy = 0;
+      p.good = 0;
+      p.greedy = true;
+    }
+    case 4: {
+      p.chain = 12;
+      p.nice = 32;
+      p.lazy = 12;
+      p.good = 8;
+    }
+    case 5: {
+      p.chain = 24;
+      p.nice = 64;
+      p.lazy = 32;
+      p.good = 16;
+    }
+    case 6: {
+      p.chain = 64;
+      p.nice = 128;
+      p.lazy = 64;
+      p.good = 16;
+    }
+    case 7: {
+      p.chain = 160;
+      p.nice = 160;
+      p.lazy = 128;
+      p.good = 32;
+    }
+    case 8: {
+      p.chain = 600;
+      p.nice = 258;
+      p.lazy = 258;
+      p.good = 32;
+    }
+    default: {
+      p.chain = 2400;
+      p.nice = 258;
+      p.lazy = 258;
+      p.good = 64;
+    }
   }
   return p;
 }
@@ -70,8 +118,8 @@ export struct PdfDeflate {
   bc: int64;
 }
 
-/// Sets up an encoder. size_hint is the input size when known (0 if not); it
-/// picks a smaller hash table for small inputs.
+/// sets up an encoder. size_hint is the input size when known (0 if not) and picks a
+/// smaller hash table for small inputs.
 export fn pdf_deflate_init(c: PdfDeflate*, level: int32, size_hint: int64) -> int32 {
   memset(c, 0, sizeof(PdfDeflate));
   if (level < 0 || level > 9) { return PRESS_E_ARG; }
@@ -113,7 +161,7 @@ export fn pdf_deflate_free(c: PdfDeflate*) {
   c->win = (uint8*)0;
 }
 
-// Callers reserve room first, including 8 bytes of slack.
+// callers reserve room first, including 8 bytes of slack.
 @inline fn pdf_put(c: PdfDeflate*, o: uint8*, op: int64*, v: uint64, n: int64) -> void {
   c->bb = c->bb | (v << (uint64)c->bc);
   c->bc = c->bc + n;
@@ -157,7 +205,7 @@ fn pdf_pre_push(k: PdfCodes*, sym: int64, extra: int64, pf: uint32*) {
   pf[sym] = pf[sym] + 1;
 }
 
-// Returns the header size in bits.
+// returns the header size in bits.
 fn pdf_build_header(k: PdfCodes*) -> int64 {
   k->hlit = 286;
   while (k->hlit > 257 && k->lllen[k->hlit - 1] == 0) { k->hlit = k->hlit - 1; }
@@ -182,7 +230,10 @@ fn pdf_build_header(k: PdfCodes*) -> int64 {
         pdf_pre_push(k, 18, r - 11, &pf[0]);
         run = run - r;
       }
-      if (run >= 3) { pdf_pre_push(k, 17, run - 3, &pf[0]); run = 0; }
+      if (run >= 3) {
+        pdf_pre_push(k, 17, run - 3, &pf[0]);
+        run = 0;
+      }
     } else {
       pdf_pre_push(k, l, 0, &pf[0]);
       run = run - 1;
@@ -193,7 +244,10 @@ fn pdf_build_header(k: PdfCodes*) -> int64 {
         run = run - r2;
       }
     }
-    while (run > 0) { pdf_pre_push(k, l, 0, &pf[0]); run = run - 1; }
+    while (run > 0) {
+      pdf_pre_push(k, l, 0, &pf[0]);
+      run = run - 1;
+    }
   }
   pdf_make_lens(&pf[0], 19, 7, &k->prelen[0]);
   pdf_make_codes(&k->prelen[0], 19, &k->precode[0]);
@@ -288,7 +342,7 @@ export fn pdf_flush_block(c: PdfDeflate*, last: bool, out: PressBuf*) -> int32 {
   c->llfreq[256] = c->llfreq[256] + 1;
   var k: PdfCodes* = new PdfCodes;
   if (k == 0) { return PRESS_E_MEM; }
-  // A position held back by lazy matching belongs to the next block.
+  // a position held back by lazy matching belongs to the next block.
   var bend: int64 = c->pos;
   if (c->has_prev) { bend = bend - 1; }
   var raw: int64 = bend - c->bstart;
@@ -297,17 +351,30 @@ export fn pdf_flush_block(c: PdfDeflate*, last: bool, out: PressBuf*) -> int32 {
   pdf_make_lens(&c->dfreq[0], 30, 15, &k->dlen[0]);
   var dyn: int64 = 3 + pdf_build_header(k) + pdf_data_bits(c, &k->lllen[0], &k->dlen[0]) + extra;
   var f: PdfCodes* = new PdfCodes;
-  if (f == 0) { free(k); return PRESS_E_MEM; }
+  if (f == 0) {
+    free(k);
+    return PRESS_E_MEM;
+  }
   pdf_fixed_codes(f);
   var fix: int64 = 3 + pdf_data_bits(c, &f->lllen[0], &f->dlen[0]) + extra;
   var nst: int64 = raw / 65535 + 1;
   var sto: int64 = (raw + nst * 5) * 8 + 7;
   var kind: int32 = 2;
   var best: int64 = dyn;
-  if (fix <= best) { kind = 1; best = fix; }
-  if (sto < best) { kind = 0; best = sto; }
+  if (fix <= best) {
+    kind = 1;
+    best = fix;
+  }
+  if (sto < best) {
+    kind = 0;
+    best = sto;
+  }
   var rc: int32 = press_buf_reserve(out, best / 8 + 32);
-  if (rc != PRESS_OK) { free(k); free(f); return rc; }
+  if (rc != PRESS_OK) {
+    free(k);
+    free(f);
+    return rc;
+  }
   var o: uint8* = out->data;
   var op: int64 = out->len;
   var fin: uint64 = 0;
@@ -360,13 +427,14 @@ export fn pdf_sync_mark(c: PdfDeflate*, out: PressBuf*) -> int32 {
   c->prev[p & PDF_WMASK] = c->head[h];
   c->head[h] = (int32)p;
   if (c->h3 != 0) {
-    var k: int64 = (int64)(((press_rd32(c->win + p) & 16777215) * 0x9E3779B1) >> (uint32)(32 - PDF_H3_BITS));
+    var k: int64 =
+        (int64)(((press_rd32(c->win + p) & 16777215) * 0x9E3779B1) >> (uint32)(32 - PDF_H3_BITS));
     c->cand3 = (int64)c->h3[k];
     c->h3[k] = (int32)p;
   }
 }
 
-// Length of the common prefix of w[a..] and w[b..], at most max.
+// length of the common prefix of w[a..] and w[b..], at most max.
 @inline fn pdf_match_len(w: uint8*, a: int64, b: int64, max: int64) -> int64 {
   var n: int64 = 0;
   while (n + 8 <= max) {
@@ -378,7 +446,10 @@ export fn pdf_sync_mark(c: PdfDeflate*, out: PressBuf*) -> int32 {
   return n;
 }
 
-struct PdfMatch { len: int64; dist: int64; }
+struct PdfMatch {
+  len: int64;
+  dist: int64;
+}
 
 fn pdf_find(c: PdfDeflate*, p: int64, best_in: int64, chain_in: int64) -> PdfMatch {
   var m: PdfMatch;
@@ -412,7 +483,8 @@ fn pdf_find(c: PdfDeflate*, p: int64, best_in: int64, chain_in: int64) -> PdfMat
   }
   if (m.len == 0 && best_in < 3 && c->h3 != 0) {
     var q: int64 = c->cand3;
-    if (q >= 0 && p - q <= PDF_FAR3 && w[q] == w[p] && w[q + 1] == w[p + 1] && w[q + 2] == w[p + 2]) {
+    if (q >= 0 && p - q <= PDF_FAR3 && w[q] == w[p] && w[q + 1] == w[p + 1] &&
+        w[q + 2] == w[p + 2]) {
       m.len = 3;
       m.dist = p - q;
     }
@@ -420,7 +492,7 @@ fn pdf_find(c: PdfDeflate*, p: int64, best_in: int64, chain_in: int64) -> PdfMat
   return m;
 }
 
-// True when the newest 512 symbols differ enough from the rest of the block
+// true when the newest 512 symbols differ enough from the rest of the block
 // to pay for a new header.
 fn pdf_split_check(c: PdfDeflate*, p: int64) -> bool {
   var blen: int64 = p - c->bstart;
@@ -432,7 +504,11 @@ fn pdf_split_check(c: PdfDeflate*, p: int64) -> bool {
     for i in 0..10 {
       var want: uint64 = (uint64)c->obs[i] * nn;
       var got: uint64 = (uint64)c->nobs[i] * no;
-      if (got > want) { total = total + (got - want); } else { total = total + (want - got); }
+      if (got > want) {
+        total = total + (got - want);
+      } else {
+        total = total + (want - got);
+      }
     }
     var items: uint64 = no + nn;
     var cutoff: uint64 = nn * 200 / 512 * no;
@@ -496,7 +572,10 @@ fn pdf_greedy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
         var q: int64 = p + 1;
         var qe: int64 = p + m.len;
         if (qe > hlim) { qe = hlim; }
-        while (q < qe) { pdf_insert(c, q); q = q + 1; }
+        while (q < qe) {
+          pdf_insert(c, q);
+          q = q + 1;
+        }
       }
       p = p + m.len;
     } else {
@@ -536,7 +615,10 @@ fn pdf_lazy(c: PdfDeflate*, end: int64, out: PressBuf*) -> int32 {
       var q: int64 = p + 1;
       var qe: int64 = p - 1 + c->prev_len;
       if (qe > hlim) { qe = hlim; }
-      while (q < qe) { pdf_insert(c, q); q = q + 1; }
+      while (q < qe) {
+        pdf_insert(c, q);
+        q = q + 1;
+      }
       p = p - 1 + c->prev_len;
       c->has_prev = false;
       c->prev_len = 0;
@@ -577,7 +659,11 @@ export fn pdf_deflate_work(c: PdfDeflate*, end: int64, last: bool, out: PressBuf
     }
     return PRESS_OK;
   }
-  if (c->lv.greedy) { rc = pdf_greedy(c, end, out); } else { rc = pdf_lazy(c, end, out); }
+  if (c->lv.greedy) {
+    rc = pdf_greedy(c, end, out);
+  } else {
+    rc = pdf_lazy(c, end, out);
+  }
   if (rc != PRESS_OK) { return rc; }
   if (last) {
     if (c->has_prev) {
@@ -589,7 +675,7 @@ export fn pdf_deflate_work(c: PdfDeflate*, end: int64, last: bool, out: PressBuf
   return rc;
 }
 
-const PDF_WCAP: int64 = 262144;   // window buffer size; slides by multiples of 32 KiB
+const PDF_WCAP: int64 = 262144;   // window buffer size, slid by multiples of 32 KiB
 
 export fn pdf_deflate_stream(c: PdfDeflate*) -> int32 {
   c->win = (uint8*)malloc(PDF_WCAP);
@@ -599,7 +685,7 @@ export fn pdf_deflate_stream(c: PdfDeflate*) -> int32 {
   return PRESS_OK;
 }
 
-// Moves the window down, keeping at least 32 KiB before pos. The shift is a
+// moves the window down, keeping at least 32 KiB before pos. the shift is a
 // multiple of 32 KiB, so chain slots (pos & 32767) stay where they are.
 fn pdf_slide(c: PdfDeflate*, out: PressBuf*) -> int32 {
   var shift: int64 = ((c->pos - PDF_WSIZE) / PDF_WSIZE) * PDF_WSIZE;
@@ -668,7 +754,7 @@ export fn pdf_deflate_drain(c: PdfDeflate*, last: bool, out: PressBuf*) -> int32
   return pdf_sync_mark(c, out);
 }
 
-/// Levels 0 (store) to 9 (smallest); -1 means the default, 6.
+/// levels 0 (store) to 9 (smallest). -1 means the default, 6.
 export fn press_deflate_compress(src: uint8*, n: int64, level: int32, out: PressBuf*) -> int32 {
   if (out == 0 || n < 0 || (src == 0 && n > 0)) { return PRESS_E_ARG; }
   var lv: int32 = level;
@@ -679,7 +765,7 @@ export fn press_deflate_compress(src: uint8*, n: int64, level: int32, out: Press
   var start: int64 = out->len;
   if (rc == PRESS_OK) {
     if (n < ((int64)1 << 30)) {
-      // Positions are 32-bit, so only inputs under 1 GiB are used in place.
+      // positions are 32-bit, so only inputs under 1 GiB are used in place.
       c->win = src;
       c->wlen = n;
       rc = pdf_deflate_work(c, n, true, out);

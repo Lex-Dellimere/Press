@@ -30,7 +30,7 @@ export const PZS_ML_BITS: uint8[53] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
-// Predefined distributions (RFC 8878 section 3.1.1.3.2.2).
+// predefined distributions (RFC 8878 section 3.1.1.3.2.2).
 export const PZS_LL_DEF: int16[36] = [4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1,
   2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1];
 export const PZS_ML_DEF: int16[53] = [1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
@@ -46,12 +46,12 @@ const DB64: uint8[64] = [0, 1, 48, 2, 57, 49, 28, 3, 61, 58, 50, 42, 38, 29, 17,
 const DB32: uint8[32] = [0, 9, 1, 10, 13, 21, 2, 29, 11, 14, 16, 18, 22, 25, 3, 30,
   8, 12, 20, 28, 15, 17, 24, 7, 19, 27, 23, 6, 26, 5, 4, 31];
 
-/// Index of the lowest set bit of a nonzero 64-bit value.
+/// index of the lowest set bit of a nonzero 64-bit value.
 @inline export fn pzs_ctz64(x: uint64) -> int32 {
   return (int32)DB64[((x & (0 - x)) * (uint64)0x03f79d71b4cb0a89) >> 58];
 }
 
-/// Index of the highest set bit of a nonzero 32-bit value (floor of log2).
+/// index of the highest set bit of a nonzero 32-bit value (floor of log2).
 @inline export fn pzs_hb32(v: uint32) -> int32 {
   var x: uint32 = v;
   x = x | (x >> 1);
@@ -67,8 +67,8 @@ const DB32: uint8[32] = [0, 9, 1, 10, 13, 21, 2, 29, 11, 14, 16, 18, 22, 25, 3, 
   return (uint32)p[0] | ((uint32)p[1] << 8) | ((uint32)p[2] << 16);
 }
 
-// Backward bit reader. Zstandard bit streams are written forward and read from
-// the last byte toward the first. Every load stays inside p[0 .. len].
+// backward bit reader. Zstandard bit streams are written forward and read from
+// the last byte toward the first. every load stays inside p[0 .. len].
 
 export struct PzsBitR {
   c: uint64;
@@ -77,7 +77,7 @@ export struct PzsBitR {
   i: int64;
 }
 
-/// Fails on an empty stream or a last byte without the end marker.
+/// fails on an empty stream or a last byte without the end marker.
 export fn pzs_br_init(r: PzsBitR*, p: uint8*, len: int64) -> int32 {
   if (len < 1) { return PRESS_E_DATA; }
   var last: uint32 = (uint32)p[len - 1];
@@ -100,21 +100,20 @@ export fn pzs_br_init(r: PzsBitR*, p: uint8*, len: int64) -> int32 {
   return PRESS_OK;
 }
 
-/// Returns the next k bits (0..56) without using them.
+/// returns the next k bits (0..56) without using them.
 @inline export fn pzs_br_peek(r: PzsBitR*, k: int64) -> uint64 {
   return ((r->c << (uint64)(r->n & 63)) >> 1) >> (uint64)((63 - k) & 63);
 }
 
-/// Returns the next k bits (0..56) and uses them.
+/// returns the next k bits (0..56) and uses them.
 @inline export fn pzs_br_read(r: PzsBitR*, k: int64) -> uint64 {
   var v: uint64 = ((r->c << (uint64)(r->n & 63)) >> 1) >> (uint64)((63 - k) & 63);
   r->n = r->n + k;
   return v;
 }
 
-/// Returns 0 when more bytes remain before the stream start, 1 when the start
-/// was reached with bits left, 2 when every bit was used exactly, and 3 when
-/// reads went past the start.
+/// returns 0 while bytes remain before the stream start, 1 at the start with bits left, 2 when
+/// every bit was used exactly, and 3 when reads went past the start.
 @inline export fn pzs_br_reload(r: PzsBitR*) -> int32 {
   if (r->n > 64) { return 3; }
   if (r->i >= 8) {
@@ -129,19 +128,22 @@ export fn pzs_br_init(r: PzsBitR*, p: uint8*, len: int64) -> int32 {
   }
   var nb: int64 = r->n >> 3;
   var st: int32 = 0;
-  if (nb > r->i) { nb = r->i; st = 1; }
+  if (nb > r->i) {
+    nb = r->i;
+    st = 1;
+  }
   r->i = r->i - nb;
   r->n = r->n - nb * 8;
   r->c = press_rd64(r->p + r->i);
   return st;
 }
 
-/// True when every bit of the stream was read and no more.
+/// true when every bit of the stream was read and no more.
 @inline export fn pzs_br_done(r: PzsBitR*) -> bool {
   return r->i == 0 && r->n == 64;
 }
 
-// Forward bit writer. The writer never writes past `cap`: when the buffer is
+// forward bit writer. the writer never writes past `cap`: when the buffer is
 // full it sets `bad` and drops the bits.
 
 export struct PzsBitW {
@@ -162,14 +164,18 @@ export fn pzs_bw_init(w: PzsBitW*, p: uint8*, cap: int64) {
   w->bad = false;
 }
 
-/// Adds the low k bits of v (k <= 32, and the container must have room).
+/// adds the low k bits of v (k <= 32, and the container must have room).
 @inline export fn pzs_bw_add(w: PzsBitW*, v: uint64, k: int64) {
   w->c = w->c | ((v & (((uint64)1 << (uint64)k) - 1)) << (uint64)w->n);
   w->n = w->n + k;
 }
 
 @inline export fn pzs_bw_flush(w: PzsBitW*) {
-  if (w->pos + 8 > w->cap) { w->bad = true; w->n = w->n & 7; return; }
+  if (w->pos + 8 > w->cap) {
+    w->bad = true;
+    w->n = w->n & 7;
+    return;
+  }
   press_wr64(w->p + w->pos, w->c);
   var nb: int64 = w->n >> 3;
   w->pos = w->pos + nb;
@@ -177,7 +183,7 @@ export fn pzs_bw_init(w: PzsBitW*, p: uint8*, cap: int64) {
   w->n = w->n & 7;
 }
 
-/// Adds the end marker bit and returns the stream size in bytes, or -1 if the
+/// adds the end marker bit and returns the stream size in bytes, or -1 if the
 /// buffer was too small.
 export fn pzs_bw_close(w: PzsBitW*) -> int64 {
   pzs_bw_add(w, 1, 1);

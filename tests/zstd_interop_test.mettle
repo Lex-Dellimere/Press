@@ -57,7 +57,7 @@ fn same(a: PressBuf*, p: uint8*, n: int64) -> bool {
   return a->len == n && (n == 0 || memcmp(a->data, p, n) == 0);
 }
 
-// Decodes a file one-shot and streaming (random splits); both must match.
+// decodes a file one-shot and streaming (random splits). both must match.
 fn check_ours(name: string, path: string, p: uint8*, n: int64) {
   var c: PressBuf;
   t_ok("{name}: read", read_file(path, &c));
@@ -106,7 +106,11 @@ fn main() -> int32 {
     var c: PressBuf;
     t_eq("ours {lv}", (int64)press_zstd_compress(p, m, lv, &c), 0);
     write_file("build/tmp/zi_ours.zst", c.data, c.len);
-    t_eq("zstd -d ours {lv}", (int64)sh("zstd -q -d -f build/tmp/zi_ours.zst -o build/tmp/zi_ours.out"), 0);
+    t_eq(
+      "zstd -d ours {lv}",
+      (int64)sh("zstd -q -d -f build/tmp/zi_ours.zst -o build/tmp/zi_ours.out"),
+      0
+    );
     var d: PressBuf;
     read_file("build/tmp/zi_ours.out", &d);
     t_ok("zstd -d ours {lv} same", same(&d, p, m));
@@ -126,7 +130,11 @@ fn main() -> int32 {
   t_eq("ours stream", (int64)press_zstd_enc_finish(&ze, &sc), 0);
   press_zstd_enc_free(&ze);
   write_file("build/tmp/zi_ours.zst", sc.data, sc.len);
-  t_eq("zstd -d ours stream", (int64)sh("zstd -q -d -f build/tmp/zi_ours.zst -o build/tmp/zi_ours.out"), 0);
+  t_eq(
+    "zstd -d ours stream",
+    (int64)sh("zstd -q -d -f build/tmp/zi_ours.zst -o build/tmp/zi_ours.out"),
+    0
+  );
   var sd: PressBuf;
   read_file("build/tmp/zi_ours.out", &sd);
   t_ok("zstd -d ours stream same", same(&sd, p, n));
@@ -135,7 +143,10 @@ fn main() -> int32 {
   for i in 0..7 {
     var src: string = "build/tmp/zi_in.bin";
     var m: int64 = n;
-    if (i == 3 || i == 4 || i == 6) { src = "build/tmp/zi_small.bin"; m = small; }
+    if (i == 3 || i == 4 || i == 6) {
+      src = "build/tmp/zi_small.bin";
+      m = small;
+    }
     var cmd: string = "zstd -q -f {opts[i]} {src} -o build/tmp/zi_ref.zst";
     t_eq("zstd {opts[i]}", (int64)sh(cmd), 0);
     check_ours("zstd {opts[i]}", "build/tmp/zi_ref.zst", p, m);
@@ -144,7 +155,11 @@ fn main() -> int32 {
   check_ours("zstd pipe", "build/tmp/zi_ref.zst", p, n);
   t_eq("zstd -B", (int64)sh("zstd -q -f -5 -B4096 build/tmp/zi_in.bin -o build/tmp/zi_ref.zst"), 0);
   check_ours("zstd -B4096", "build/tmp/zi_ref.zst", p, n);
-  t_eq("zstd --long", (int64)sh("zstd -q -f -3 --long=24 build/tmp/zi_in.bin -o build/tmp/zi_ref.zst"), 0);
+  t_eq(
+    "zstd --long",
+    (int64)sh("zstd -q -f -3 --long=24 build/tmp/zi_in.bin -o build/tmp/zi_ref.zst"),
+    0
+  );
   check_ours("zstd --long", "build/tmp/zi_ref.zst", p, n);
   sh("zstd -q -f -1 build/tmp/zi_small.bin -o build/tmp/zi_a.zst");
   var mid: PressBuf;
@@ -152,18 +167,32 @@ fn main() -> int32 {
   write_file("build/tmp/zi_b.zst", mid.data, mid.len);
   sh("zstd -q -f -7 --no-check build/tmp/zi_small.bin -o build/tmp/zi_c.zst");
   sh("cat build/tmp/zi_a.zst build/tmp/zi_b.zst build/tmp/zi_c.zst > build/tmp/zi_multi.zst");
-  sh("cat build/tmp/zi_small.bin build/tmp/zi_small.bin build/tmp/zi_small.bin > build/tmp/zi_multi.bin");
+  sh(
+    "cat build/tmp/zi_small.bin build/tmp/zi_small.bin build/tmp/zi_small.bin > build/tmp/zi_multi.bin"
+  );
   var triple: PressBuf;
   read_file("build/tmp/zi_multi.bin", &triple);
   check_ours("multi-frame", "build/tmp/zi_multi.zst", triple.data, triple.len);
-  t_eq("zstd -d multi", (int64)sh("zstd -q -d -f build/tmp/zi_multi.zst -o build/tmp/zi_multi.out && cmp -s build/tmp/zi_multi.out build/tmp/zi_multi.bin"), 0);
+  t_eq(
+    "zstd -d multi",
+    (int64)sh(
+      "zstd -q -d -f build/tmp/zi_multi.zst -o build/tmp/zi_multi.out && cmp -s build/tmp/zi_multi.out build/tmp/zi_multi.bin"
+    ),
+    0
+  );
   sh("printf '' > build/tmp/zi_empty.bin");
   sh("zstd -q -f build/tmp/zi_empty.bin -o build/tmp/zi_empty.zst");
   check_ours("zstd empty", "build/tmp/zi_empty.zst", p, 0);
   var ec: PressBuf;
   press_zstd_compress(p, 0, 3, &ec);
   write_file("build/tmp/zi_ours_empty.zst", ec.data, ec.len);
-  t_eq("zstd -d ours empty", (int64)sh("zstd -q -d -f build/tmp/zi_ours_empty.zst -o build/tmp/zi_ours_empty.out && test ! -s build/tmp/zi_ours_empty.out"), 0);
+  t_eq(
+    "zstd -d ours empty",
+    (int64)sh(
+      "zstd -q -d -f build/tmp/zi_ours_empty.zst -o build/tmp/zi_ours_empty.out && test ! -s build/tmp/zi_ours_empty.out"
+    ),
+    0
+  );
   free(p);
   return t_done("zstd interop");
 }

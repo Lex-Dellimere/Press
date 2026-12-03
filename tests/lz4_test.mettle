@@ -7,7 +7,7 @@ import "lz4util";
 import "std/mem";
 import "std/io";
 
-// Compress with the streaming encoder. mode 0: one feed, 1: byte by byte, 2:
+// compress with the streaming encoder. mode 0: one feed, 1: byte by byte, 2:
 // random split points.
 fn stream_enc(p: uint8*, n: int64, level: int32, mode: int32, out: PressBuf*) -> int32 {
   var e: PressLz4Enc;
@@ -16,7 +16,10 @@ fn stream_enc(p: uint8*, n: int64, level: int32, mode: int32, out: PressBuf*) ->
   while (rc == PRESS_OK && pos < n) {
     var k: int64 = n - pos;
     if (mode == 1) { k = 1; }
-    if (mode == 2) { k = 1 + (int64)(t_rand() % 5000); if (k > n - pos) { k = n - pos; } }
+    if (mode == 2) {
+      k = 1 + (int64)(t_rand() % 5000);
+      if (k > n - pos) { k = n - pos; }
+    }
     rc = press_lz4_enc_feed(&e, p + pos, k, out);
     pos = pos + k;
   }
@@ -32,7 +35,10 @@ fn stream_dec(p: uint8*, n: int64, mode: int32, out: PressBuf*) -> int32 {
   while (rc == PRESS_OK && pos < n) {
     var k: int64 = n - pos;
     if (mode == 1) { k = 1; }
-    if (mode == 2) { k = 1 + (int64)(t_rand() % 3000); if (k > n - pos) { k = n - pos; } }
+    if (mode == 2) {
+      k = 1 + (int64)(t_rand() % 3000);
+      if (k > n - pos) { k = n - pos; }
+    }
     rc = press_lz4_dec_feed(&d, p + pos, k, out);
     pos = pos + k;
   }
@@ -50,7 +56,11 @@ fn check_block(name: string, p: uint8*, n: int64, level: int32) {
   t_ok("{name} block same", tl_same(&r, p, n));
   if (n > 0) {
     var r2: PressBuf;
-    t_eq("{name} block max_out-1", press_lz4_block_decompress(c.data, c.len, &r2, n - 1), PRESS_E_LIMIT);
+    t_eq(
+      "{name} block max_out-1",
+      press_lz4_block_decompress(c.data, c.len, &r2, n - 1),
+      PRESS_E_LIMIT
+    );
     press_buf_free(&r2);
   }
   press_buf_free(&c);
@@ -92,7 +102,11 @@ fn check_stream(name: string, p: uint8*, n: int64, level: int32) {
 }
 
 fn test_sizes() {
-  var sizes: int64[28] = [0, 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 31, 32, 33, 255, 256, 270, 271, 1000, 4096, 65535, 65536, 65537];
+  var sizes: int64[28] =
+      [
+        0, 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 31, 32, 33, 255, 256, 270,
+        271, 1000, 4096, 65535, 65536, 65537
+      ];
   for kind in 0..6 {
     for si in 0..28 {
       var n: int64 = sizes[si];
@@ -432,7 +446,8 @@ fn test_bad_blocks() {
   press_buf_free(&r7);
   press_buf_free(&r8);
   press_buf_free(&out);
-  var huge: uint8[16] = [0xf0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255];
+  var huge: uint8[16] =
+      [0xf0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255];
   var r9: PressBuf;
   t_eq("huge literal run", press_lz4_block_decompress(&huge[0], 16, &r9, 100000000), PRESS_E_DATA);
   press_buf_free(&r9);

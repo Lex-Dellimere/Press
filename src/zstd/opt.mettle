@@ -1,4 +1,4 @@
-// Optimal parser for the highest levels.
+// optimal parser for the highest levels.
 
 import "std/mem";
 import "../core/buf";
@@ -48,11 +48,15 @@ fn prices(st: OptState*) {
   t = 0;
   for i in 0..36 { t = t + (uint64)st->ll[i]; }
   lt = pzs_log2_256(t);
-  for i in 0..36 { st->llP[i] = lt - pzs_log2_256((uint64)st->ll[i]) + (int64)PZS_LL_BITS[i] * 256; }
+  for i in 0..36 {
+    st->llP[i] = lt - pzs_log2_256((uint64)st->ll[i]) + (int64)PZS_LL_BITS[i] * 256;
+  }
   t = 0;
   for i in 0..53 { t = t + (uint64)st->ml[i]; }
   lt = pzs_log2_256(t);
-  for i in 0..53 { st->mlP[i] = lt - pzs_log2_256((uint64)st->ml[i]) + (int64)PZS_ML_BITS[i] * 256; }
+  for i in 0..53 {
+    st->mlP[i] = lt - pzs_log2_256((uint64)st->ml[i]) + (int64)PZS_ML_BITS[i] * 256;
+  }
   t = 0;
   for i in 0..32 { t = t + (uint64)st->of[i]; }
   lt = pzs_log2_256(t);
@@ -103,7 +107,15 @@ fn learn_stats(e: PzsEnc*, st: OptState*) {
   }
 }
 
-fn find_matches(e: PzsEnc*, st: OptState*, ip: int64, end: int64, low: int64, rep: uint32*, ll: int64) -> int64 {
+fn find_matches(
+  e: PzsEnc*,
+  st: OptState*,
+  ip: int64,
+  end: int64,
+  low: int64,
+  rep: uint32*,
+  ll: int64
+) -> int64 {
   var b: uint8* = e->b;
   var n: int64 = 0;
   var best: int64 = 3;
@@ -111,7 +123,13 @@ fn find_matches(e: PzsEnc*, st: OptState*, ip: int64, end: int64, low: int64, re
   for k in 0..3 {
     var o: int64 = (int64)rep[k];
     if (ll == 0) {
-      if (k == 0) { o = (int64)rep[1]; } else if (k == 1) { o = (int64)rep[2]; } else { o = (int64)rep[0] - 1; }
+      if (k == 0) {
+        o = (int64)rep[1];
+      } else if (k == 1) {
+        o = (int64)rep[2];
+      } else {
+        o = (int64)rep[0] - 1;
+      }
     }
     if (o > 0 && ip - o >= low && press_rd32(b + ip) == press_rd32(b + ip - o)) {
       var len: int64 = pzs_count(b, ip + 4, ip + 4 - o, end) + 4;
@@ -146,7 +164,15 @@ fn find_matches(e: PzsEnc*, st: OptState*, ip: int64, end: int64, low: int64, re
   return n;
 }
 
-@inline fn match_price(e: PzsEnc*, st: OptState*, rep: uint32*, off: uint32, ml: int64, ll: int64, nrep: uint32*) -> int64 {
+@inline fn match_price(
+  e: PzsEnc*,
+  st: OptState*,
+  rep: uint32*,
+  off: uint32,
+  ml: int64,
+  ll: int64,
+  nrep: uint32*
+) -> int64 {
   nrep[0] = rep[0];
   nrep[1] = rep[1];
   nrep[2] = rep[2];
@@ -166,8 +192,12 @@ fn relax(e: PzsEnc*, st: OptState*, cur: int64, n: int64, last0: int64) -> int64
     var l: int64 = minLen;
     while (l <= top) {
       var pos: int64 = cur + l;
-      while (last < pos) { last = last + 1; st->nodes[last].price = INF; }
-      var pr: int64 = base + match_price(e, st, &from->rep[0], off, l, (int64)from->litlen, &nrep[0]);
+      while (last < pos) {
+        last = last + 1;
+        st->nodes[last].price = INF;
+      }
+      var pr: int64 = base +
+          match_price(e, st, &from->rep[0], off, l, (int64)from->litlen, &nrep[0]);
       if (pr < st->nodes[pos].price) {
         var nd: Node* = &st->nodes[pos];
         nd->price = pr;
@@ -212,7 +242,17 @@ fn emit(e: PzsEnc*, st: OptState*, ip: int64, last: int64, anchor0: int64) -> in
   return anchor;
 }
 
-fn segment(e: PzsEnc*, st: OptState*, ip: int64, n0: int64, end: int64, low: int64, ll0: int64, anchor: int64, newAnchor: int64*) -> int64 {
+fn segment(
+  e: PzsEnc*,
+  st: OptState*,
+  ip: int64,
+  n0: int64,
+  end: int64,
+  low: int64,
+  ll0: int64,
+  anchor: int64,
+  newAnchor: int64*
+) -> int64 {
   var ilimit: int64 = end - 8;
   var suff: int64 = (int64)e->tlen;
   var nd0: Node* = &st->nodes[0];
@@ -231,7 +271,8 @@ fn segment(e: PzsEnc*, st: OptState*, ip: int64, n0: int64, end: int64, low: int
   while (cur <= last && !done) {
     var pv: Node* = &st->nodes[cur - 1];
     var nl: int64 = (int64)pv->litlen + 1;
-    var lp: int64 = pv->price + st->litP[e->b[ip + cur - 1]] + ll_price(e, st, nl) - ll_price(e, st, nl - 1);
+    var lp: int64 = pv->price + st->litP[e->b[ip + cur - 1]] + ll_price(e, st, nl) -
+        ll_price(e, st, nl - 1);
     var nc: Node* = &st->nodes[cur];
     if (lp < nc->price) {
       nc->price = lp;
@@ -271,7 +312,10 @@ fn segment(e: PzsEnc*, st: OptState*, ip: int64, n0: int64, end: int64, low: int
 export fn pzs_opt(e: PzsEnc*, s: int64, end: int64) {
   if (e->opt == 0) {
     e->opt = (uint8*)calloc(1, sizeof(OptState));
-    if (e->opt == 0) { pzs_lazy(e, s, end, 2); return; }
+    if (e->opt == 0) {
+      pzs_lazy(e, s, end, 2);
+      return;
+    }
   }
   var st: OptState* = (OptState*)e->opt;
   if (!st->valid) {
